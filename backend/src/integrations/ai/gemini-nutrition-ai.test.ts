@@ -1,0 +1,305 @@
+import type { GenerateContentParameters } from "@google/genai";
+import { describe, expect, it, vi } from "vitest";
+import { AppError } from "../../shared/app-error.js";
+import {
+  GeminiNutritionAi,
+  type GeminiGateway,
+  type GeminiResponseLike
+} from "./gemini-nutrition-ai.js";
+import type { NutritionContext } from "./nutrition-ai.js";
+
+const context: NutritionContext = {
+  userId: "internal-user-id-must-not-leave-backend",
+  goal: "definition",
+  heightCm: 179,
+  weightKg: 86,
+  activityLevel: "moderate",
+  primaryExercise: "Gimnasio",
+  strengthTraining: true,
+  daysPerWeek: 3,
+  remaining: {
+    calories: 900,
+    proteinGrams: 80,
+    carbohydrateGrams: 100,
+    fatGrams: 25
+  }
+};
+
+const validAnalysis = {
+  mealName: "Pollo con arroz",
+  foods: [
+    {
+      name: "Pechuga de pollo",
+      estimatedGrams: 180,
+      calories: 300,
+      proteinGrams: 54,
+      carbohydrateGrams: 0,
+      fatGrams: 7,
+      cookingMethod: "Plancha",
+      confidence: 0.88
+    },
+    {
+      name: "Arroz",
+      estimatedGrams: 150,
+      calories: 195,
+      proteinGrams: 4,
+      carbohydrateGrams: 42,
+      fatGrams: 1,
+      cookingMethod: "Hervido",
+      confidence: 0.85
+    }
+  ],
+  totals: {
+    calories: 495,
+    proteinGrams: 58,
+    carbohydrateGrams: 42,
+    fatGrams: 8
+  },
+  needsClarification: false,
+  questions: [],
+  warnings: ["El aceite no puede verificarse visualmente."]
+};
+
+const runtimeConfig = {
+  apiKey: "test-gemini-key-never-log",
+  model: "gemini-configurable-test",
+  timeoutMs: 12_345
+};
+
+function mockAi(
+  implementation: (request: GenerateContentParameters) => Promise<GeminiResponseLike>,
+  options: { maxAttempts?: 1 | 2 } = {}
+) {
+  const generateContent = vi.fn(implementation);
+  const gateway: GeminiGateway = { generateContent };
+  const sleep = vi.fn(async () => undefined);
+  const log = vi.fn();
+  const ai = new GeminiNutritionAi({
+    config: runtimeConfig,
+    gatewayFactory: () => gateway,
+    sleep,
+    log,
+    ...(options.maxAttempts === undefined ? {} : { maxAttempts: options.maxAttempts })
+  });
+  return { ai, generateContent, sleep, log };
+}
+
+async function expectAppError(promise: Promise<unknown>, code: string): Promise<AppError> {
+  try {
+    await promise;
+    throw new Error("La promesa debía fallar");
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe(code);
+    return error as AppError;
+  }
+}
+
+describe("GeminiNutritionAi", () => {
+  it("falla de forma controlada sin clave y no crea el cliente", async () => {
+    const gatewayFactory = vi.fn();
+    const ai = new GeminiNutritionAi({
+      config: { ...runtimeConfig, apiKey: "" },
+      gatewayFactory
+    });
+
+    await expectAppError(
+      ai.consult("¿Qué puedo cenar?", null, context),
+      "AI_NOT_CONFIGURED"
+    );
+    expect(gatewayFactory).not.toHaveBeenCalled();
+  });
+
+  it("construye análisis multimodal con texto primero, JSON Schema y modelo configurable", async () => {
+    const { ai, generateContent } = mockAi(async () => ({
+      text: JSON.stringify(validAnalysis),
+      usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 30, totalTokenCount: 50 }
+    }));
+
+    const result = await ai.analyzeMeal(
+      Buffer.from([0xff, 0xd8, 0xff]),
+      "image/jpeg",
+      "Sin aceite",
+      context
+    );
+
+    expect(result.mealName).toBe("Pollo con arroz");
+    expect(generateContent).toHaveBeenCalledTimes(1);
+    const request = generateContent.mock.calls[0]![0];
+    expect(request.model).toBe("gemini-configurable-test");
+    expect(request.config).toMatchObject({
+      responseMimeType: "application/json",
+      responseJsonSchema: {
+        type: "object",
+        additionalProperties: false
+      },
+      httpOptions: {
+        timeout: 12_345,
+        retryOptions: { attempts: 1 }
+      }
+    });
+    const contents = request.contents as Array<{
+      role: string;
+      parts: Array<{ text?: string; inlineData?: { mimeType?: string; data?: string } }>;
+    }>;
+    expect(contents[0]?.parts[0]?.text).toContain("Sin aceite");
+    expect(contents[0]?.parts[1]?.inlineData).toEqual({
+      mimeType: "image/jpeg",
+      data: Buffer.from([0xff, 0xd8, 0xff]).toString("base64")
+    });
+    expect(JSON.stringify(request)).not.toContain(context.userId);
+  });
+
+  it("reintenta una sola vez un JSON inválido y agrega la corrección al prompt", async () => {
+    const responses: GeminiResponseLike[] = [
+      { text: "{json inválido" },
+      { text: JSON.stringify(validAnalysis) }
+    ];
+    const { ai, generateContent, sleep } = mockAi(async () => responses.shift()!);
+
+    await expect(
+      ai.analyzeMeal(Buffer.from([0x89, 0x50, 0x4e, 0x47]), "image/png", "", context)
+    ).resolves.toMatchObject({ mealName: "Pollo con arroz" });
+
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledOnce();
+    expect(sleep).toHaveBeenCalledWith(500);
+    const second = generateContent.mock.calls[1]![0].contents as Array<{
+      parts: Array<{ text?: string }>;
+    }>;
+    expect(second[0]?.parts[0]?.text).toContain("Corrección controlada");
+  });
+
+  it("rechaza definitivamente una respuesta fuera del esquema después de un reintento", async () => {
+    const invalid = structuredClone(validAnalysis);
+    invalid.foods[0]!.confidence = 3;
+    const { ai, generateContent } = mockAi(async () => ({
+      text: JSON.stringify(invalid)
+    }));
+
+    await expectAppError(
+      ai.analyzeMeal(Buffer.from([0xff]), "image/webp", "", context),
+      "INVALID_AI_RESPONSE"
+    );
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("reintenta un 5xx transitorio y luego devuelve la consulta", async () => {
+    let attempt = 0;
+    const { ai, generateContent, sleep } = mockAi(async () => {
+      attempt += 1;
+      if (attempt === 1) throw Object.assign(new Error("detalle privado"), { status: 503 });
+      return { text: "Priorizá proteínas y vegetales." };
+    });
+
+    await expect(ai.consult("¿Qué ceno?", null, context)).resolves.toBe(
+      "Priorizá proteínas y vegetales."
+    );
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledOnce();
+  });
+
+  it("mapea timeout agotado y limita el total a dos solicitudes", async () => {
+    const { ai, generateContent } = mockAi(async () => {
+      throw Object.assign(new Error("timeout con datos internos"), { code: "ETIMEDOUT" });
+    });
+
+    await expectAppError(ai.consult("Consulta", null, context), "AI_TIMEOUT");
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("mapea rate limit después del único reintento", async () => {
+    const { ai, generateContent } = mockAi(async () => {
+      throw Object.assign(new Error("cuota"), { status: 429 });
+    });
+
+    await expectAppError(ai.consult("Consulta", null, context), "AI_RATE_LIMITED");
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("no reintenta un modelo inexistente", async () => {
+    const { ai, generateContent } = mockAi(async () => {
+      throw Object.assign(new Error("modelo privado"), { status: 404 });
+    });
+
+    await expectAppError(ai.consult("Consulta", null, context), "AI_MODEL_UNAVAILABLE");
+    expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it("no reintenta una respuesta bloqueada", async () => {
+    const { ai, generateContent } = mockAi(async () => ({
+      promptFeedback: { blockReason: "SAFETY" }
+    }));
+
+    await expectAppError(ai.consult("Consulta", null, context), "AI_RESPONSE_BLOCKED");
+    expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it("mapea una respuesta vacía después de un único reintento", async () => {
+    const { ai, generateContent } = mockAi(async () => ({ text: "   " }));
+
+    await expectAppError(ai.consult("Consulta", null, context), "AI_RESPONSE_EMPTY");
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("no reintenta errores de autenticación del proveedor", async () => {
+    const { ai, generateContent } = mockAi(async () => {
+      throw Object.assign(new Error("credencial rechazada"), { status: 401 });
+    });
+
+    await expectAppError(ai.consult("Consulta", null, context), "AI_AUTHENTICATION_FAILED");
+    expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it("rechaza MIME no soportado antes de llamar a Gemini", async () => {
+    const { ai, generateContent } = mockAi(async () => ({ text: "no debe usarse" }));
+
+    await expectAppError(
+      ai.analyzeMeal(Buffer.from("gif"), "image/gif", "", context),
+      "UNSUPPORTED_IMAGE_TYPE"
+    );
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it("arma la consulta con texto antes de la imagen y sin esquema de análisis", async () => {
+    const { ai, generateContent } = mockAi(async () => ({ text: "Respuesta segura." }));
+
+    await ai.consult(
+      "¿Cómo completo mis macros?",
+      { data: Buffer.from([0x52, 0x49]), mimeType: "image/webp" },
+      context
+    );
+
+    const request = generateContent.mock.calls[0]![0];
+    expect(request.config).not.toHaveProperty("responseJsonSchema");
+    const contents = request.contents as Array<{
+      parts: Array<{ text?: string; inlineData?: { mimeType?: string } }>;
+    }>;
+    expect(contents[0]?.parts[0]?.text).toContain("esta respuesta no se agregará");
+    expect(contents[0]?.parts[1]?.inlineData?.mimeType).toBe("image/webp");
+  });
+
+  it("registra sólo metadatos y nunca clave, contenido ni base64", async () => {
+    const providerError = new Error(
+      "test-gemini-key-never-log contenido-super-privado /9j/4AAQSk"
+    );
+    Object.assign(providerError, { status: 503 });
+    const { ai, log } = mockAi(async () => {
+      throw providerError;
+    });
+
+    const appError = await expectAppError(
+      ai.consult("contenido-super-privado", null, context),
+      "AI_PROVIDER_ERROR"
+    );
+    expect(appError.message).not.toContain("test-gemini-key-never-log");
+    expect(appError.message).not.toContain("contenido-super-privado");
+    expect(appError.message).not.toContain("/9j/4AAQSk");
+    const serializedLogs = JSON.stringify(log.mock.calls);
+    expect(serializedLogs).toContain("nutrition_ai_request");
+    expect(serializedLogs).toContain("gemini-configurable-test");
+    expect(serializedLogs).not.toContain("test-gemini-key-never-log");
+    expect(serializedLogs).not.toContain("contenido-super-privado");
+    expect(serializedLogs).not.toContain("/9j/4AAQSk");
+  });
+});

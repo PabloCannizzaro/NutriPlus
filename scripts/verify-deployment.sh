@@ -6,7 +6,7 @@ backend_url="${backend_url%/}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 assert_no_secrets() {
-  if grep -Eiq 'postgres(ql)?://|DATABASE_URL|OPENAI_API_KEY|JWT_(ACCESS|REFRESH)_SECRET|password_hash' <<<"$1"; then
+  if grep -Eiq 'postgres(ql)?://|DATABASE_URL|GEMINI_API_KEY|JWT_(ACCESS|REFRESH)_SECRET|password_hash' <<<"$1"; then
     echo "Una respuesta pública parece exponer configuración sensible." >&2
     exit 1
   fi

@@ -1,8 +1,9 @@
 # Informe técnico de estado — M-Team Nutri
 
-> **Documento histórico:** este informe describe el estado anterior a la
-> migración PostgreSQL/Supabase. La fuente vigente es
-> `INFORME_MIGRACION_POSTGRES_RENDER_SUPABASE.md`.
+> **DOCUMENTO HISTÓRICO:** este informe describe el estado anterior a las
+> migraciones PostgreSQL/Supabase y Gemini. Sus referencias a OpenAI no son
+> instrucciones vigentes. La fuente de IA actual es
+> `INFORME_MIGRACION_OPENAI_A_GEMINI.md`.
 
 Fecha de auditoría: 30 de julio de 2026  
 Repositorio inspeccionado: `C:\Users\Usuario\Desktop\REPO\Nutri`  

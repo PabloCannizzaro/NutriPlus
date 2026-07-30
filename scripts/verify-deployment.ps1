@@ -40,7 +40,7 @@ function Get-HttpResult {
 
 function Assert-NoSecrets {
     param([string]$Content)
-    if ($Content -match '(?i)postgres(?:ql)?://|DATABASE_URL|OPENAI_API_KEY|JWT_(?:ACCESS|REFRESH)_SECRET|password_hash') {
+    if ($Content -match '(?i)postgres(?:ql)?://|DATABASE_URL|GEMINI_API_KEY|JWT_(?:ACCESS|REFRESH)_SECRET|password_hash') {
         throw "Una respuesta pública parece exponer configuración sensible"
     }
 }

@@ -3,7 +3,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { DateTime } from "luxon";
 import { env } from "../../config/env.js";
 import { execute, inTransaction, rows } from "../../db/pool.js";
-import { getNutritionAi, type NutritionContext } from "../../integrations/openai/nutrition-ai.js";
+import { getNutritionAi, type NutritionContext } from "../../integrations/ai/nutrition-ai.js";
 import { AppError, notFound } from "../../shared/app-error.js";
 import type { MealItemInput, MealType, NutritionTotals } from "../../shared/types.js";
 import { removeTemporaryImage, saveTemporaryImage } from "../../storage/images.js";

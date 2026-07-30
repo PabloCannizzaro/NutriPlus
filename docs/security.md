@@ -2,7 +2,7 @@
 
 ## Secretos
 
-- `OPENAI_API_KEY` existe únicamente en el entorno del backend.
+- `GEMINI_API_KEY` existe únicamente en el entorno del backend.
 - `.env` está ignorado; `.env.example` no contiene valores reales.
 - Android no contiene secretos del servidor.
 - En producción se deben inyectar secretos desde el gestor de secretos de la plataforma y rotarlos.
@@ -36,13 +36,19 @@
   global de certificados.
 - Helmet, CORS, límites de cuerpo, límites multipart y rate limiting reducen superficie de abuso.
 
-## OpenAI
+## Gemini
 
-- Sólo el backend llama a OpenAI.
-- La salida de comidas debe cumplir un esquema estricto y una verificación matemática.
-- Un identificador de seguridad se deriva con SHA-256 del id interno; no se envía correo ni nombre.
+- Sólo el backend llama a Gemini mediante `@google/genai`; Android no incluye
+  SDK ni credenciales del proveedor.
+- La salida de comidas debe cumplir JSON Schema y luego una verificación Zod y
+  matemática independiente.
+- El prompt no incluye el `userId`, correo, nombre ni identificadores de sesión.
+- Se envían sólo la imagen, la consulta y el contexto nutricional mínimo
+  necesario.
 - La respuesta libre de consulta no se guarda como comida.
-- No se registran imágenes, tokens, contraseñas ni cuerpos completos.
+- No se registran claves, imágenes/base64, prompts, respuestas, tokens,
+  contraseñas ni cuerpos completos. Los logs se limitan a operación, proveedor,
+  modelo, intento, latencia, resultado, código estable y conteos de tokens.
 
 ## Producción
 

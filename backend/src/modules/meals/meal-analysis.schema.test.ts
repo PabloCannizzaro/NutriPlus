@@ -45,6 +45,10 @@ describe("validateMealAnalysis", () => {
     const invalid = structuredClone(valid);
     invalid.foods[0]!.confidence = 2;
     expect(() => validateMealAnalysis(invalid)).toThrow(/formato esperado/i);
+
+    const negative = structuredClone(valid);
+    negative.foods[0]!.calories = -1;
+    expect(() => validateMealAnalysis(negative)).toThrow(/formato esperado/i);
   });
 
   it("rechaza totales inconsistentes", () => {
@@ -53,4 +57,3 @@ describe("validateMealAnalysis", () => {
     expect(() => validateMealAnalysis(invalid)).toThrow(/no coinciden/i);
   });
 });
-

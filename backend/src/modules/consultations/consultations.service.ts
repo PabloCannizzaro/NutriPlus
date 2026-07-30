@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { execute, rows } from "../../db/pool.js";
-import { getNutritionAi } from "../../integrations/openai/nutrition-ai.js";
+import { getNutritionAi } from "../../integrations/ai/nutrition-ai.js";
 import { notFound } from "../../shared/app-error.js";
 import { detectImageMime } from "../../storage/images.js";
 import { getDashboard } from "../dashboard/dashboard.service.js";

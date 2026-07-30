@@ -1,5 +1,9 @@
 # Informe de migración PostgreSQL, Supabase y Render
 
+> **DOCUMENTO HISTÓRICO PARA LA CAPA DE IA:** las referencias a OpenAI
+> describen el estado durante esta migración de datos; no son configuración ni
+> instrucciones vigentes. Consultar `INFORME_MIGRACION_OPENAI_A_GEMINI.md`.
+
 Fecha: 30 de julio de 2026  
 Repositorio: `C:\Users\Usuario\Desktop\REPO\Nutri`  
 Remoto detectado: `https://github.com/PabloCannizzaro/Nutri`

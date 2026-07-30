@@ -4,7 +4,7 @@ import type { QueryResultRow } from "pg";
 import request from "supertest";
 import { createApp } from "../app.js";
 import { execute, inTransaction, rows } from "../db/pool.js";
-import { setNutritionAiForTests, type NutritionAi } from "../integrations/openai/nutrition-ai.js";
+import { setNutritionAiForTests, type NutritionAi } from "../integrations/ai/nutrition-ai.js";
 
 const runIntegration = process.env.RUN_DB_INTEGRATION === "true";
 const suite = describe.runIf(runIntegration);
@@ -67,7 +67,7 @@ beforeAll(() => {
   } satisfies NutritionAi);
 });
 
-suite("API REST con PostgreSQL y OpenAI simulado", () => {
+suite("API REST con PostgreSQL y Gemini simulado", () => {
   it("tiene las migraciones y semillas PostgreSQL requeridas", async () => {
     const tables = await rows<QueryResultRow & { table_name: string }>(
       `SELECT table_name
@@ -338,6 +338,29 @@ suite("API REST con PostgreSQL y OpenAI simulado", () => {
     expect(response.status).toBe(201);
     expect(response.body.mode).toBe("consultation");
     expect(consultationMock).toHaveBeenCalledTimes(1);
+
+    const after = await request(app)
+      .get("/api/dashboard")
+      .set("Authorization", `Bearer ${tokenA}`);
+    expect(after.body.consumed).toEqual(before.body.consumed);
+  });
+
+  it("acepta consultas con imagen sin modificar calorías ni macronutrientes", async () => {
+    const before = await request(app)
+      .get("/api/dashboard")
+      .set("Authorization", `Bearer ${tokenA}`);
+    const response = await request(app)
+      .post("/api/consultations/image")
+      .set("Authorization", `Bearer ${tokenA}`)
+      .field("message", "¿Qué observás en esta comida?")
+      .attach("image", jpeg, { filename: "consultation.jpg", contentType: "image/jpeg" });
+
+    expect(response.status).toBe(201);
+    expect(response.body.userMessage.hadImage).toBe(true);
+    expect(consultationMock).toHaveBeenCalledTimes(1);
+
+    const imageArgument = consultationMock.mock.calls[0]?.[1];
+    expect(imageArgument).toMatchObject({ mimeType: "image/jpeg" });
 
     const after = await request(app)
       .get("/api/dashboard")

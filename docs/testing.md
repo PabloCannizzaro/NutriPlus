@@ -12,7 +12,11 @@ Incluye typecheck, pruebas unitarias y build. Las pruebas cubren:
 
 - health, autenticación requerida y validación;
 - cálculo para los tres objetivos y límites saludables;
-- esquema OpenAI, rangos de confianza y coherencia de totales;
+- JSON Schema/Zod de Gemini, rangos de confianza y coherencia de totales;
+- armado multimodal con texto antes de imagen y MIME permitido;
+- configuración del modelo, ausencia de clave, timeout, 429, 5xx, bloqueo,
+  respuesta vacía/inválida y límite de un reintento;
+- logs sin claves, contenido ni base64;
 - suma/recalculo de alimentos;
 - rachas consecutivas, cortes y rachas antiguas.
 
@@ -32,7 +36,9 @@ no borra datos existentes; se recomienda una base PostgreSQL dedicada.
 
 El recorrido cubre registro, login, refresh, acceso no autorizado, perfil, ejercicio, recomendación, confirmación de cambio de meta, pesos históricos, creación/edición/confirmación/descarte de borradores, edición/eliminación de comidas, recálculo, consulta sin macros, informes, racha y aislamiento entre dos usuarios.
 
-`NutritionAi` se reemplaza por un mock en memoria. No se lee `OPENAI_API_KEY` ni se llama a OpenAI.
+`NutritionAi` se reemplaza por un mock en memoria. No se lee una clave real ni
+se llama a Gemini. El smoke test real está separado, requiere autorización
+explícita mediante `RUN_GEMINI_SMOKE_TEST=true` y nunca se ejecuta en CI.
 
 ## Android
 

@@ -17,7 +17,7 @@
 └──────────────┬──────────────┬─────────┘
                │              │
 ┌──────────────▼───────┐  ┌───▼──────────────┐
-│ PostgreSQL/Supabase  │  │ OpenAI Responses │
+│ PostgreSQL/Supabase  │  │ Google Gemini API│
 │ datos por user_id    │  │ imagen + esquema │
 │ FK, CHECK, índices   │  │ estricto         │
 └──────────────────────┘  └──────────────────┘
@@ -44,7 +44,7 @@ La API separa:
 - esquemas Zod;
 - servicios de negocio;
 - consultas PostgreSQL parametrizadas;
-- integración OpenAI;
+- interfaz neutral `NutritionAi` e integración Gemini;
 - almacenamiento temporal;
 - cierre diario por zona horaria.
 
@@ -78,12 +78,16 @@ El job horario calcula “ayer” en la zona horaria de cada perfil, evalúa reg
 
 ## Dependencias externas
 
-Android no conoce `OPENAI_API_KEY`. El backend usa Responses API con:
+Android no conoce `GEMINI_API_KEY` ni incluye el SDK de Gemini. El backend usa
+la API oficial mediante `@google/genai` con:
 
-- imagen como data URL;
-- `safety_identifier` derivado, no reversible;
-- salida analítica parseada mediante esquema;
-- validación adicional de coherencia de totales;
-- máximo de un reintento controlado.
+- interfaz `NutritionAi`, independiente del proveedor;
+- adaptador `GeminiNutritionAi` aislado e inyectable;
+- texto antes de la imagen y bytes inline base64 con MIME JPEG, PNG o WebP;
+- `responseMimeType: application/json` y JSON Schema explícito para análisis;
+- segunda validación Zod y comprobación matemática de totales;
+- timeout configurable, reintentos internos del SDK desactivados y como máximo
+  un reintento controlado por la aplicación;
+- prompts separados para análisis y consulta, sin enviar el `userId` interno.
 
 Las pruebas sustituyen la interfaz `NutritionAi`; nunca realizan llamadas reales.

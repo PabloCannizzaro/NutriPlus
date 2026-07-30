@@ -1,13 +1,13 @@
 # M-Team Nutri
 
 Aplicación Android de seguimiento nutricional con backend propio, PostgreSQL y
-análisis mediante OpenAI. La aplicación móvil nunca se conecta directamente a
-Supabase ni a OpenAI.
+análisis mediante Google Gemini. La aplicación móvil nunca se conecta
+directamente a Supabase ni a Gemini.
 
 ```text
 Android ──HTTPS──> Express/TypeScript en Render
                          ├──DATABASE_URL──> PostgreSQL en Supabase
-                         └────────────────> OpenAI Responses API
+                         └────────────────> Gemini API
 ```
 
 ## Despliegue gratuito
@@ -72,7 +72,8 @@ El Blueprint:
 - crea un servicio web Node.js con plan `free`;
 - compila desde `backend`;
 - genera de forma segura ambos secretos JWT;
-- solicita sólo `DATABASE_URL`, `OPENAI_API_KEY` y `OPENAI_MODEL`;
+- define `DATABASE_URL`, `GEMINI_API_KEY` y `GEMINI_MODEL`; los dos primeros se
+  ingresan manualmente y el modelo queda con un valor predeterminado editable;
 - ejecuta el migrador/semilla compilado e idempotente al iniciar;
 - inicia Express en `0.0.0.0:$PORT`;
 - configura `/health`;
@@ -129,8 +130,8 @@ No debe generarse ni distribuirse una release final usando el dominio
 | Dato | Dónde obtenerlo | Dónde colocarlo |
 |---|---|---|
 | `DATABASE_URL` | Supabase → Connect → Session Pooler | Render |
-| `OPENAI_API_KEY` | Proyecto API de OpenAI | Render |
-| `OPENAI_MODEL` | Modelo habilitado para el proyecto de OpenAI | Render |
+| `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | Render, sólo backend |
+| `GEMINI_MODEL` | Valor predeterminado del proyecto (`gemini-2.5-flash-lite`) | Render |
 | URL de Render | Dashboard de Render | `API_BASE_URL_DEBUG`/`API_BASE_URL_RELEASE` de Android |
 
 ## Límites reales de los planes gratuitos
@@ -142,8 +143,8 @@ No debe generarse ni distribuirse una release final usando el dominio
 - Supabase gratuito tiene límites de almacenamiento, cómputo, conexiones y
   actividad.
 - El workflow necesita autorización y secretos del propietario.
-- OpenAI no forma parte del plan gratuito de Render o Supabase y puede generar
-  costos.
+- Gemini API tiene cuotas y un nivel gratuito sujetos a cuenta, modelo, región y
+  cambios de Google; verificar límites y facturación antes de publicar.
 - Ningún servicio se considera desplegado hasta obtener una URL y verificarlo.
 - Release Android exige HTTPS.
 
@@ -237,11 +238,54 @@ La plantilla completa está en `.env.example`. Las principales son:
 - `DB_POOL_MAX`: máximo de conexiones.
 - `DB_SSL`: `false` en Docker local; `true` en Supabase/Render.
 - `JWT_ACCESS_SECRET` y `JWT_REFRESH_SECRET`: diferentes y largos.
-- `OPENAI_API_KEY` y `OPENAI_MODEL`: sólo en backend.
+- `GEMINI_API_KEY`: secreto disponible únicamente en el backend.
+- `GEMINI_MODEL`: modelo configurable; el valor inicial es
+  `gemini-2.5-flash-lite`.
+- `GEMINI_TIMEOUT_MS`: timeout por solicitud; valor inicial `45000`.
 - `APP_ORIGIN`, `TRUST_PROXY`, tiempos, imágenes y reglas nutricionales.
 
 En producción se fuerza TLS de PostgreSQL con verificación del certificado. El
 proyecto no desactiva `NODE_TLS_REJECT_UNAUTHORIZED`.
+
+### Crear una clave gratuita de Gemini
+
+1. Entrar a [Google AI Studio](https://aistudio.google.com/apikey).
+2. Crear o seleccionar un proyecto de Google.
+3. Generar una API key para Gemini API.
+4. Copiarla sin publicarla ni compartirla.
+5. Guardarla en Render como el secreto `GEMINI_API_KEY`; para desarrollo,
+   guardarla sólo en el `.env` ignorado.
+6. No subir la clave a GitHub ni incorporarla a Android, Gradle, capturas o
+   logs.
+7. Usar `GEMINI_MODEL=gemini-2.5-flash-lite` o seleccionar otro modelo de texto
+   con entrada multimodal. La validación rechaza modelos `*-image`.
+8. Tener en cuenta que el nivel gratuito tiene límites de solicitudes y tokens
+   que dependen de la cuenta, el modelo y la región.
+
+En `NODE_ENV=production` el backend falla al iniciar si falta
+`GEMINI_API_KEY`. En desarrollo puede iniciar sin clave, pero los endpoints de
+IA responden con un error controlado `AI_NOT_CONFIGURED`.
+
+El smoke test es opcional, usa un PNG local 1x1 sin datos privados y realiza
+como máximo una llamada. Sin `RUN_GEMINI_SMOKE_TEST=true` no llama a Gemini:
+
+```powershell
+cd backend
+$env:GEMINI_API_KEY="clave_temporal"
+$env:RUN_GEMINI_SMOKE_TEST="true"
+npm run test:gemini-smoke
+Remove-Item Env:GEMINI_API_KEY, Env:RUN_GEMINI_SMOKE_TEST
+```
+
+```bash
+cd backend
+GEMINI_API_KEY='clave_temporal' RUN_GEMINI_SMOKE_TEST=true npm run test:gemini-smoke
+```
+
+Las cuotas, disponibilidad y precios pueden cambiar. Consultar la
+[documentación de claves](https://ai.google.dev/gemini-api/docs/api-key) y los
+[límites vigentes](https://ai.google.dev/gemini-api/docs/rate-limits) antes de
+autorizar la prueba.
 
 ## Pruebas
 
@@ -271,8 +315,8 @@ $env:RUN_DB_INTEGRATION="true"
 npm test
 ```
 
-OpenAI se sustituye por un mock durante las pruebas; no se hacen llamadas
-facturables.
+Gemini se sustituye por un mock durante las pruebas; CI no recibe una clave ni
+hace llamadas facturables.
 
 ## Verificar un despliegue
 
@@ -319,7 +363,7 @@ Nunca copiar a incidencias o logs:
 - cadenas `DATABASE_URL`;
 - contraseñas;
 - tokens JWT;
-- `OPENAI_API_KEY`;
+- `GEMINI_API_KEY`;
 - cuerpos de imágenes.
 
 ## Errores frecuentes
@@ -346,8 +390,9 @@ La URL debe terminar en `/`. Release además exige `https://`.
 
 ### La IA no responde
 
-Comprobar `OPENAI_API_KEY`, `OPENAI_MODEL`, permisos, saldo y logs del backend.
-Android nunca debe recibir esa clave.
+Comprobar `GEMINI_API_KEY`, `GEMINI_MODEL`, permisos, cuota y logs de metadatos
+del backend. Confirmar que el modelo admita texto e imágenes y que no termine en
+`-image`. Android nunca debe recibir esa clave.
 
 ### Render tarda en responder
 
@@ -358,7 +403,8 @@ logs antes de asumir un fallo de Android.
 
 - Android: Kotlin, Jetpack Compose, CameraX, Retrofit, DataStore, Keystore y
   BiometricPrompt.
-- Backend: Express, TypeScript estricto, Zod, JWT, `pg` y OpenAI Responses API.
+- Backend: Express, TypeScript estricto, Zod, JWT, `pg` y Gemini API mediante
+  `@google/genai`.
 - Datos: PostgreSQL con UUID, `BOOLEAN`, `DATE`, `TIMESTAMPTZ`, `JSONB`,
   restricciones, índices y transacciones.
 - Los recursos privados siempre filtran por el `userId` del access token.
