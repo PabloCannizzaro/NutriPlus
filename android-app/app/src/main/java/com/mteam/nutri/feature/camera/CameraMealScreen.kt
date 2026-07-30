@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.view.Surface
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -17,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -34,12 +36,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mteam.nutri.AppContainer
+import com.mteam.nutri.diagnostics.CrashDiagnostics
 import com.mteam.nutri.ui.theme.MTeamRed
 import java.io.File
 
 @Composable
 fun CameraMealScreen(
     container: AppContainer,
+    onBack: () -> Unit,
     onDraftReady: (String) -> Unit
 ) {
     val viewModel: CameraMealViewModel = viewModel(factory = CameraMealViewModel.Factory(container.nutriRepository))
@@ -54,10 +58,21 @@ fun CameraMealScreen(
         }
     }
 
+    LaunchedEffect(state.capturedFile, state.analyzing) {
+        CrashDiagnostics.updateFlow(
+            when {
+                state.analyzing -> "cámara:analizando"
+                state.capturedFile != null -> "cámara:revisión"
+                else -> "cámara:captura"
+            }
+        )
+    }
+
     if (state.capturedFile == null) {
         CameraCapture(
             onCaptured = viewModel::captured,
-            error = state.error
+            error = state.error,
+            onBack = onBack
         )
     } else {
         CaptureReview(
@@ -75,7 +90,11 @@ fun CameraMealScreen(
 }
 
 @Composable
-fun CameraCapture(onCaptured: (File) -> Unit, error: String?) {
+fun CameraCapture(
+    onCaptured: (File) -> Unit,
+    error: String?,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var granted by remember {
@@ -86,6 +105,12 @@ fun CameraCapture(onCaptured: (File) -> Unit, error: String?) {
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
+    }
+
+    LaunchedEffect(granted) {
+        CrashDiagnostics.updateFlow(
+            if (granted) "cámara:inicializando" else "cámara:permiso"
+        )
     }
 
     if (!granted) {
@@ -101,6 +126,11 @@ fun CameraCapture(onCaptured: (File) -> Unit, error: String?) {
                     Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                         Text("Permitir cámara")
                     }
+                    OutlinedButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Volver")
+                    }
                 }
             }
         }
@@ -110,80 +140,169 @@ fun CameraCapture(onCaptured: (File) -> Unit, error: String?) {
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
-    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
-        AndroidView(
-            factory = { viewContext ->
-                PreviewView(viewContext).apply {
-                    scaleType = PreviewView.ScaleType.FILL_CENTER
-                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                    val providerFuture = ProcessCameraProvider.getInstance(viewContext)
-                    providerFuture.addListener({
-                        runCatching {
-                            val cameraProvider = providerFuture.get()
-                            provider = cameraProvider
-                            val preview = Preview.Builder().build().also {
-                                it.surfaceProvider = surfaceProvider
-                            }
-                            val capture = ImageCapture.Builder()
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                .setTargetRotation(display?.rotation ?: Surface.ROTATION_0)
-                                .build()
-                            imageCapture = capture
-                            cameraProvider.unbindAll()
-                            cameraProvider.bindToLifecycle(
-                                lifecycleOwner,
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview,
-                                capture
-                            )
-                        }.onFailure {
-                            cameraError = "No se pudo iniciar la cámara en este dispositivo."
-                        }
-                    }, ContextCompat.getMainExecutor(viewContext))
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-        DisposableEffect(Unit) {
-            onDispose { provider?.unbindAll() }
-        }
-        Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            (error ?: cameraError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Surface(
-                onClick = {
-                    val capture = imageCapture ?: return@Surface
-                    val file = File(context.cacheDir, "meal-${System.currentTimeMillis()}.jpg")
-                    val output = ImageCapture.OutputFileOptions.Builder(file).build()
-                    capture.takePicture(
-                        output,
-                        ContextCompat.getMainExecutor(context),
-                        object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                onCaptured(file)
-                            }
+    var cameraAttempt by remember { mutableIntStateOf(0) }
+    var cameraActive by remember(cameraAttempt) { mutableStateOf(true) }
 
-                            override fun onError(exception: ImageCaptureException) {
-                                file.delete()
-                                cameraError = "No se pudo tomar la fotografía. Intentá nuevamente."
-                            }
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+        key(cameraAttempt) {
+            AndroidView(
+                factory = { viewContext ->
+                    runCatching {
+                        PreviewView(viewContext).apply {
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
+                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            val providerFuture =
+                                ProcessCameraProvider.getInstance(viewContext.applicationContext)
+                            providerFuture.addListener(listener@{
+                                if (!cameraActive) return@listener
+                                runCatching {
+                                    val cameraProvider = providerFuture.get()
+                                    val preview = Preview.Builder().build().also {
+                                        it.surfaceProvider = surfaceProvider
+                                    }
+                                    val capture = ImageCapture.Builder()
+                                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                        .setTargetRotation(display?.rotation ?: Surface.ROTATION_0)
+                                        .build()
+                                    cameraProvider.unbindAll()
+                                    cameraProvider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        CameraSelector.DEFAULT_BACK_CAMERA,
+                                        preview,
+                                        capture
+                                    )
+                                    provider = cameraProvider
+                                    imageCapture = capture
+                                    cameraError = null
+                                    CrashDiagnostics.updateFlow("cámara:preview")
+                                }.onFailure {
+                                    imageCapture = null
+                                    provider = null
+                                    cameraError =
+                                        "CameraX no pudo iniciar la cámara en este dispositivo."
+                                    CrashDiagnostics.updateFlow("cámara:error-inicialización")
+                                }
+                            }, ContextCompat.getMainExecutor(viewContext))
                         }
-                    )
+                    }.getOrElse {
+                        imageCapture = null
+                        provider = null
+                        cameraError = "CameraX no pudo inicializarse en este dispositivo."
+                        CrashDiagnostics.updateFlow("cámara:error-provider")
+                        View(viewContext)
+                    }
                 },
-                shape = CircleShape,
-                color = MTeamRed,
-                modifier = Modifier.size(82.dp)
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        DisposableEffect(cameraAttempt) {
+            cameraActive = true
+            onDispose {
+                cameraActive = false
+                imageCapture = null
+                runCatching { provider?.unbindAll() }
+                provider = null
+            }
+        }
+
+        if (cameraError != null) {
+            CameraFailureCard(
+                message = requireNotNull(cameraError),
+                onRetry = {
+                    runCatching { provider?.unbindAll() }
+                    provider = null
+                    imageCapture = null
+                    cameraError = null
+                    cameraAttempt += 1
+                },
+                onBack = onBack,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        } else {
+            Column(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.Camera,
-                        contentDescription = "Tomar fotografía",
-                        tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(38.dp)
-                    )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (imageCapture == null) {
+                    CircularProgressIndicator(color = androidx.compose.ui.graphics.Color.White)
+                } else {
+                    Surface(
+                        onClick = {
+                            val capture = imageCapture ?: return@Surface
+                            val file = File(context.cacheDir, "meal-${System.currentTimeMillis()}.jpg")
+                            val output = ImageCapture.OutputFileOptions.Builder(file).build()
+                            CrashDiagnostics.updateFlow("cámara:capturando")
+                            runCatching {
+                                capture.takePicture(
+                                    output,
+                                    ContextCompat.getMainExecutor(context),
+                                    object : ImageCapture.OnImageSavedCallback {
+                                        override fun onImageSaved(
+                                            outputFileResults: ImageCapture.OutputFileResults
+                                        ) {
+                                            CrashDiagnostics.updateFlow("cámara:revisión")
+                                            onCaptured(file)
+                                        }
+
+                                        override fun onError(exception: ImageCaptureException) {
+                                            file.delete()
+                                            cameraError =
+                                                "No se pudo tomar la fotografía. Intentá nuevamente."
+                                            CrashDiagnostics.updateFlow("cámara:error-captura")
+                                        }
+                                    }
+                                )
+                            }.onFailure {
+                                file.delete()
+                                cameraError =
+                                    "No se pudo iniciar la captura. Intentá nuevamente."
+                                CrashDiagnostics.updateFlow("cámara:error-captura")
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MTeamRed,
+                        modifier = Modifier.size(82.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Camera,
+                                contentDescription = "Tomar fotografía",
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraFailureCard(
+    message: String,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(modifier.padding(24.dp)) {
+        Column(
+            Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("No se pudo abrir la cámara", style = MaterialTheme.typography.headlineSmall)
+            Text(message)
+            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Reintentar")
+            }
+            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Volver")
             }
         }
     }

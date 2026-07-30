@@ -50,7 +50,11 @@ fun ConsultationScreen(container: AppContainer) {
         }
         val photo = captured
         if (photo == null) {
-            CameraCapture(onCaptured = { captured = it }, error = null)
+            CameraCapture(
+                onCaptured = { captured = it },
+                error = null,
+                onBack = { photoMode = false }
+            )
         } else {
             ConsultationPhotoReview(
                 file = photo,

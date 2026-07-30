@@ -16,6 +16,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.mteam.nutri.AppContainer
+import com.mteam.nutri.diagnostics.CrashDiagnostics
 import com.mteam.nutri.feature.camera.CameraMealScreen
 import com.mteam.nutri.feature.consultation.ConsultationScreen
 import com.mteam.nutri.feature.dashboard.DashboardScreen
@@ -59,6 +60,10 @@ fun NutriNavigation(
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val showBottom = route in bottomDestinations.map { it.route }
+
+    LaunchedEffect(route) {
+        CrashDiagnostics.updateFlow("navegación:${route ?: "desconocida"}")
+    }
 
     Scaffold(
         bottomBar = {
@@ -122,9 +127,11 @@ fun NutriNavigation(
                 ConsultationScreen(container)
             }
             composable(Routes.Camera) {
-                CameraMealScreen(container) { draftId ->
-                    navController.navigate("draft/$draftId")
-                }
+                CameraMealScreen(
+                    container = container,
+                    onBack = { navController.popBackStack() },
+                    onDraftReady = { draftId -> navController.navigate("draft/$draftId") }
+                )
             }
             composable(Routes.Reports) {
                 ReportsScreen(container) { mealId ->

@@ -2,7 +2,12 @@ import { GoogleGenAI, type GenerateContentParameters, type GenerateContentRespon
 import { env } from "../../config/env.js";
 import { validateMealAnalysis, type MealAnalysis } from "../../modules/meals/meal-analysis.schema.js";
 import { AppError } from "../../shared/app-error.js";
-import { AiFailure, aiFailureToAppError, classifyGeminiError } from "./nutrition-ai.errors.js";
+import {
+  AiFailure,
+  aiFailureToAppError,
+  classifyGeminiError,
+  extractGeminiProviderError
+} from "./nutrition-ai.errors.js";
 import {
   buildConsultationPrompt,
   buildMealAnalysisPrompt,
@@ -59,6 +64,8 @@ interface GeminiLogEntry {
   retry: boolean;
   errorCategory?: string;
   providerStatus?: number;
+  providerMessage?: string;
+  providerDetails?: string;
   promptTokens?: number;
   responseTokens?: number;
   totalTokens?: number;
@@ -200,6 +207,10 @@ export class GeminiNutritionAi implements NutritionAi {
         if (error instanceof AppError && error.code === "UNSUPPORTED_IMAGE_TYPE") throw error;
         const failure = classifyGeminiError(error);
         const retry = failure.retryable && attempt < this.maxAttempts;
+        const providerError =
+          failure.providerStatus === 400
+            ? extractGeminiProviderError(error, [this.config.apiKey])
+            : {};
         this.log({
           event: "nutrition_ai_request",
           provider: "gemini",
@@ -213,7 +224,13 @@ export class GeminiNutritionAi implements NutritionAi {
           errorCategory: failure.category,
           ...(failure.providerStatus === undefined
             ? {}
-            : { providerStatus: failure.providerStatus })
+            : { providerStatus: failure.providerStatus }),
+          ...(providerError.providerMessage === undefined
+            ? {}
+            : { providerMessage: providerError.providerMessage }),
+          ...(providerError.providerDetails === undefined
+            ? {}
+            : { providerDetails: providerError.providerDetails })
         });
         if (!retry) throw aiFailureToAppError(failure);
         await this.sleep(500 * attempt);

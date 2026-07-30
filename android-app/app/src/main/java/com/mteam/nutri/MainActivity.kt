@@ -15,6 +15,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.mteam.nutri.core.security.SessionState
+import com.mteam.nutri.diagnostics.CrashDiagnostics
 import com.mteam.nutri.feature.auth.AuthScreen
 import com.mteam.nutri.feature.auth.BiometricUnlockScreen
 import com.mteam.nutri.navigation.NutriNavigation
@@ -32,6 +33,15 @@ class MainActivity : FragmentActivity() {
         setContent {
             MTeamNutriTheme {
                 val session by container.sessionManager.state.collectAsStateWithLifecycle()
+                val diagnosticFlow = when (session) {
+                    SessionState.Initializing -> "sesión:inicializando"
+                    SessionState.LoggedOut -> "sesión:sin-autenticar"
+                    is SessionState.Locked -> "sesión:bloqueada"
+                    is SessionState.Authenticated -> "sesión:autenticada"
+                }
+                LaunchedEffect(diagnosticFlow) {
+                    CrashDiagnostics.updateFlow(diagnosticFlow)
+                }
                 when (val current = session) {
                     SessionState.Initializing -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
@@ -62,6 +72,7 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                 }
+                CrashDiagnostics.CrashReportPrompt()
             }
         }
     }
@@ -146,4 +157,3 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }
 }
-

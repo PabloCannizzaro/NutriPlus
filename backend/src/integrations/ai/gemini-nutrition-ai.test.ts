@@ -279,6 +279,55 @@ describe("GeminiNutritionAi", () => {
     expect(contents[0]?.parts[1]?.inlineData?.mimeType).toBe("image/webp");
   });
 
+  it("registra el detalle sanitizado de un 400 sólo en logs y conserva la respuesta genérica", async () => {
+    const providerError = Object.assign(
+      new Error(
+        JSON.stringify({
+          error: {
+            code: 400,
+            status: "INVALID_ARGUMENT",
+            message: "Unknown name pattern at response_json_schema.",
+            details: [
+              {
+                "@type": "type.googleapis.com/google.rpc.BadRequest",
+                fieldViolations: [
+                  {
+                    field: "generation_config.response_json_schema",
+                    description: "Unsupported field."
+                  }
+                ]
+              }
+            ]
+          }
+        })
+      ),
+      { name: "ApiError", status: 400 }
+    );
+    const { ai, log } = mockAi(
+      async () => {
+        throw providerError;
+      },
+      { maxAttempts: 1 }
+    );
+
+    const appError = await expectAppError(
+      ai.analyzeMeal(Buffer.from([0xff, 0xd8]), "image/jpeg", "", context),
+      "AI_REQUEST_REJECTED"
+    );
+
+    expect(appError.message).toBe(
+      "El servicio de inteligencia artificial rechazó la solicitud"
+    );
+    const entry = log.mock.calls[0]![0] as Record<string, unknown>;
+    expect(entry["errorCategory"]).toBe("invalid_request");
+    expect(entry["providerStatus"]).toBe(400);
+    expect(entry["providerMessage"]).toBe(
+      "Unknown name pattern at response_json_schema."
+    );
+    expect(entry["providerDetails"]).toContain("INVALID_ARGUMENT");
+    expect(entry["providerDetails"]).toContain("fieldViolations");
+  });
+
   it("registra sólo metadatos y nunca clave, contenido ni base64", async () => {
     const providerError = new Error(
       "test-gemini-key-never-log contenido-super-privado /9j/4AAQSk"
