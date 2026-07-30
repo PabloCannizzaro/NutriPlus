@@ -1,0 +1,35 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+backend/dist/
+backend/coverage/
+backend/.tmp/
+backend/uploads/
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Database runtime files
+database/.runtime/
+.tooling/
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/

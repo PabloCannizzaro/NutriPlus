@@ -1,0 +1,8 @@
+CREATE DATABASE IF NOT EXISTS m_team_nutri
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_0900_ai_ci;
+
+CREATE USER IF NOT EXISTS 'nutri_app'@'%' IDENTIFIED BY 'replace_with_a_local_password';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
+  ON m_team_nutri.* TO 'nutri_app'@'%';
+FLUSH PRIVILEGES;

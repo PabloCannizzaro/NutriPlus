@@ -1,0 +1,60 @@
+services:
+  - type: web
+    name: m-team-nutri-api
+    runtime: node
+    plan: free
+    region: ohio
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
+    startCommand: node dist/db/setup.js && npm start
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: APP_ORIGIN
+        value: https://m-team-nutri.invalid
+      - key: TRUST_PROXY
+        value: "true"
+      - key: DB_POOL_MAX
+        value: "10"
+      - key: DB_SSL
+        value: "true"
+      - key: DB_CONNECTION_TIMEOUT_MS
+        value: "10000"
+      - key: DB_IDLE_TIMEOUT_MS
+        value: "30000"
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: JWT_REFRESH_TTL
+        value: 30d
+      - key: BCRYPT_ROUNDS
+        value: "12"
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        sync: false
+      - key: OPENAI_TIMEOUT_MS
+        value: "45000"
+      - key: MAX_IMAGE_BYTES
+        value: "5242880"
+      - key: IMAGE_RETENTION_MINUTES
+        value: "60"
+      - key: UPLOAD_DIRECTORY
+        value: uploads
+      - key: DAILY_CALORIE_MIN_RATIO
+        value: "0.90"
+      - key: DAILY_CALORIE_MAX_RATIO
+        value: "1.10"
+      - key: DAILY_PROTEIN_MIN_RATIO
+        value: "0.90"

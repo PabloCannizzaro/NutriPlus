@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { validateMealAnalysis } from "./meal-analysis.schema.js";
+
+const valid = {
+  mealName: "Lomo con fideos",
+  foods: [
+    {
+      name: "Lomo",
+      estimatedGrams: 180,
+      calories: 360,
+      proteinGrams: 48,
+      carbohydrateGrams: 0,
+      fatGrams: 18,
+      cookingMethod: "Plancha",
+      confidence: 0.88
+    },
+    {
+      name: "Fideos",
+      estimatedGrams: 100,
+      calories: 150,
+      proteinGrams: 5,
+      carbohydrateGrams: 30,
+      fatGrams: 1,
+      cookingMethod: "Hervidos",
+      confidence: 0.9
+    }
+  ],
+  totals: {
+    calories: 510,
+    proteinGrams: 53,
+    carbohydrateGrams: 30,
+    fatGrams: 19
+  },
+  needsClarification: false,
+  questions: [],
+  warnings: []
+};
+
+describe("validateMealAnalysis", () => {
+  it("acepta una respuesta estricta y coherente", () => {
+    expect(validateMealAnalysis(valid).foods).toHaveLength(2);
+  });
+
+  it("rechaza valores negativos o confianza fuera de rango", () => {
+    const invalid = structuredClone(valid);
+    invalid.foods[0]!.confidence = 2;
+    expect(() => validateMealAnalysis(invalid)).toThrow(/formato esperado/i);
+  });
+
+  it("rechaza totales inconsistentes", () => {
+    const invalid = structuredClone(valid);
+    invalid.totals.calories = 900;
+    expect(() => validateMealAnalysis(invalid)).toThrow(/no coinciden/i);
+  });
+});
+
