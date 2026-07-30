@@ -56,4 +56,27 @@ describe("validateMealAnalysis", () => {
     invalid.totals.calories = 900;
     expect(() => validateMealAnalysis(invalid)).toThrow(/no coinciden/i);
   });
+
+  it("conserva los máximos de foods, questions y warnings en el validador Zod", () => {
+    const tooManyFoods = structuredClone(valid);
+    tooManyFoods.foods = Array.from(
+      { length: 51 },
+      () => structuredClone(valid.foods[0]!)
+    );
+    expect(() => validateMealAnalysis(tooManyFoods)).toThrow(/formato esperado/i);
+
+    const tooManyQuestions = structuredClone(valid);
+    tooManyQuestions.questions = Array.from(
+      { length: 11 },
+      (_, index) => `Pregunta ${index + 1}`
+    );
+    expect(() => validateMealAnalysis(tooManyQuestions)).toThrow(/formato esperado/i);
+
+    const tooManyWarnings = structuredClone(valid);
+    tooManyWarnings.warnings = Array.from(
+      { length: 21 },
+      (_, index) => `Advertencia ${index + 1}`
+    );
+    expect(() => validateMealAnalysis(tooManyWarnings)).toThrow(/formato esperado/i);
+  });
 });

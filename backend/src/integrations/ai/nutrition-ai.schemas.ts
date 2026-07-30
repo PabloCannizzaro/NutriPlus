@@ -25,7 +25,6 @@ export const mealAnalysisJsonSchema = {
     foods: {
       type: "array",
       minItems: 1,
-      maxItems: 50,
       description: "Alimentos visibles, sin inventar ingredientes no observables.",
       items: {
         type: "object",
@@ -112,13 +111,11 @@ export const mealAnalysisJsonSchema = {
     },
     questions: {
       type: "array",
-      maxItems: 10,
       items: { type: "string" },
       description: "Preguntas breves para reducir incertidumbre."
     },
     warnings: {
       type: "array",
-      maxItems: 20,
       items: { type: "string" },
       description: "Advertencias sobre supuestos o incertidumbre."
     }
