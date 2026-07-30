@@ -1,10 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import pg, {
   type Pool,
   type PoolClient,
   type QueryResult,
   type QueryResultRow
 } from "pg";
-import { env } from "../config/env.js";
+import { env, type Environment } from "../config/env.js";
 
 const { types } = pg;
 
@@ -15,19 +17,63 @@ types.setTypeParser(1700, (value) => Number.parseFloat(value));
 
 let pool: Pool | undefined;
 
-function sslConfiguration(): false | { rejectUnauthorized: true } {
-  const enabled = env.NODE_ENV === "production" || env.DB_SSL;
-  return enabled ? { rejectUnauthorized: true } : false;
+type DatabaseTlsEnvironment = Pick<
+  Environment,
+  "NODE_ENV" | "DB_SSL" | "DB_SSL_CA_PATH"
+>;
+
+const CONNECTION_STRING_TLS_PARAMETERS = [
+  "ssl",
+  "sslcert",
+  "sslkey",
+  "sslmode",
+  "sslnegotiation",
+  "sslrootcert",
+  "uselibpqcompat"
+] as const;
+
+export function databaseConnectionString(connectionString: string): string {
+  const parsed = new URL(connectionString);
+  for (const parameter of CONNECTION_STRING_TLS_PARAMETERS) {
+    parsed.searchParams.delete(parameter);
+  }
+  return parsed.toString();
+}
+
+export function postgresSslConfiguration(
+  configuration: DatabaseTlsEnvironment = env,
+  workingDirectory = process.cwd()
+): false | { ca: string; rejectUnauthorized: true } {
+  const enabled = configuration.NODE_ENV === "production" || configuration.DB_SSL;
+  if (!enabled) return false;
+
+  const certificatePath = path.resolve(workingDirectory, configuration.DB_SSL_CA_PATH);
+  let certificate: string;
+  try {
+    certificate = fs.readFileSync(certificatePath, "utf8");
+  } catch {
+    throw new Error(
+      "No se pudo cargar el certificado CA de PostgreSQL configurado en DB_SSL_CA_PATH. " +
+        "Verificá que el archivo exista y pueda leerse desde el directorio del backend."
+    );
+  }
+
+  return {
+    ca: certificate,
+    rejectUnauthorized: true
+  };
 }
 
 export function getPool(): Pool {
   if (!pool) {
     pool = new pg.Pool({
-      connectionString: env.DATABASE_URL,
+      // pg prioriza sslmode de la URL sobre el objeto ssl. Se quitan sólo
+      // parámetros TLS de una copia para que la CA validada sea la autoridad.
+      connectionString: databaseConnectionString(env.DATABASE_URL),
       max: env.DB_POOL_MAX,
       connectionTimeoutMillis: env.DB_CONNECTION_TIMEOUT_MS,
       idleTimeoutMillis: env.DB_IDLE_TIMEOUT_MS,
-      ssl: sslConfiguration(),
+      ssl: postgresSslConfiguration(),
       application_name: "m-team-nutri-backend",
       allowExitOnIdle: env.NODE_ENV === "test"
     });

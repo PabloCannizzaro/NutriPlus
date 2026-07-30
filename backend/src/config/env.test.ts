@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseEnvironment } from "./env.js";
 
-describe("configuración de Gemini", () => {
+describe("configuración de entorno", () => {
   it("exige GEMINI_API_KEY en producción sin imprimir un valor secreto", () => {
     expect(() =>
       parseEnvironment({
@@ -24,5 +24,20 @@ describe("configuración de Gemini", () => {
         GEMINI_MODEL: "gemini-ejemplo-image"
       })
     ).toThrow(/no un modelo \*-image/);
+  });
+
+  it("aplica la ruta predeterminada de la CA pública de PostgreSQL", () => {
+    expect(parseEnvironment({ NODE_ENV: "test" }).DB_SSL_CA_PATH).toBe(
+      "certs/supabase-ca.crt"
+    );
+  });
+
+  it("rechaza una ruta de CA vacía", () => {
+    expect(() =>
+      parseEnvironment({
+        NODE_ENV: "test",
+        DB_SSL_CA_PATH: " "
+      })
+    ).toThrow("DB_SSL_CA_PATH");
   });
 });

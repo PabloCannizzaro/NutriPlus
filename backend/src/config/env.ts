@@ -22,6 +22,7 @@ export const envSchema = z
       .default("postgresql://nutri_app:local_development_password@127.0.0.1:5432/m_team_nutri"),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DB_SSL: booleanFromString,
+    DB_SSL_CA_PATH: z.string().trim().min(1).default("certs/supabase-ca.crt"),
     DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
     DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
     JWT_ACCESS_SECRET: z.string().min(32).default("development-access-secret-change-me-0001"),

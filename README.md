@@ -237,6 +237,8 @@ La plantilla completa está en `.env.example`. Las principales son:
 - `DATABASE_URL`: conexión PostgreSQL completa.
 - `DB_POOL_MAX`: máximo de conexiones.
 - `DB_SSL`: `false` en Docker local; `true` en Supabase/Render.
+- `DB_SSL_CA_PATH`: ruta relativa al backend del certificado CA público;
+  `certs/supabase-ca.crt` en Render.
 - `JWT_ACCESS_SECRET` y `JWT_REFRESH_SECRET`: diferentes y largos.
 - `GEMINI_API_KEY`: secreto disponible únicamente en el backend.
 - `GEMINI_MODEL`: modelo configurable; el valor inicial es
@@ -244,8 +246,13 @@ La plantilla completa está en `.env.example`. Las principales son:
 - `GEMINI_TIMEOUT_MS`: timeout por solicitud; valor inicial `45000`.
 - `APP_ORIGIN`, `TRUST_PROXY`, tiempos, imágenes y reglas nutricionales.
 
-En producción se fuerza TLS de PostgreSQL con verificación del certificado. El
-proyecto no desactiva `NODE_TLS_REJECT_UNAUTHORIZED`.
+En producción se fuerza TLS de PostgreSQL con verificación estricta. El backend
+resuelve `DB_SSL_CA_PATH` desde su directorio de trabajo, carga la CA pública de
+Supabase y configura `rejectUnauthorized: true`. Si el archivo no existe o no
+puede leerse, el arranque falla sin imprimir `DATABASE_URL`. El proyecto no
+desactiva `NODE_TLS_REJECT_UNAUTHORIZED`. Los parámetros TLS incluidos en una
+URL de conexión se eliminan sólo de la copia en memoria entregada a `pg` para
+que no puedan reemplazar esta validación; `DATABASE_URL` no se modifica.
 
 ### Crear una clave gratuita de Gemini
 
@@ -370,9 +377,10 @@ Nunca copiar a incidencias o logs:
 
 ### Render no inicia
 
-Revisar que `DATABASE_URL` sea la cadena **Session Pooler**, `DB_SSL=true` y que
-los tres valores solicitados por el Blueprint estén definidos. El inicio falla
-claramente si la base o una migración no responde.
+Revisar que `DATABASE_URL` sea la cadena **Session Pooler**, `DB_SSL=true`,
+`DB_SSL_CA_PATH=certs/supabase-ca.crt` y que el certificado exista en
+`backend/certs/supabase-ca.crt`. El inicio falla claramente si la CA, la base o
+una migración no responde.
 
 ### Supabase CLI no conecta
 
