@@ -10,6 +10,14 @@ const booleanFromString = z
   .default("false")
   .transform((value) => value === "true");
 
+const textModel = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((model) => !model.toLowerCase().endsWith("-image"), {
+    message: "debe ser un modelo de generación de texto/multimodal, no un modelo *-image"
+  });
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -31,14 +39,8 @@ export const envSchema = z
     JWT_REFRESH_TTL: z.string().default("30d"),
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     GEMINI_API_KEY: z.string().trim().default(""),
-    GEMINI_MODEL: z
-      .string()
-      .trim()
-      .min(1)
-      .refine((model) => !model.toLowerCase().endsWith("-image"), {
-        message: "debe ser un modelo de generación de texto/multimodal, no un modelo *-image"
-      })
-      .default("gemini-2.5-flash-lite"),
+    GEMINI_MODEL: textModel.default("gemini-2.5-flash-lite"),
+    GEMINI_CONSULTATION_MODEL: textModel.default("gemini-3.5-flash-lite"),
     GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
     RUN_GEMINI_SMOKE_TEST: booleanFromString,
     MAX_IMAGE_BYTES: z.coerce.number().int().min(100_000).max(20_000_000).default(5_242_880),

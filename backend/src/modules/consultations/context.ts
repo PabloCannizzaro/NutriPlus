@@ -16,7 +16,7 @@ export async function personalizedContext(user: string, thread: string, current:
     schedule(user,date),
     rows(`SELECT role,left(content,450) AS content FROM consultation_messages m
       JOIN consultation_threads t ON t.id=m.thread_id
-      WHERE t.user_id=$1 AND m.thread_id=$2 AND m.id<>$3 ORDER BY m.created_at DESC LIMIT 6`,[user,thread,current])
+      WHERE t.user_id=$1 AND m.thread_id=$2 AND m.id<>$3 ORDER BY m.created_at DESC, m.role ASC LIMIT 6`,[user,thread,current])
   ]);
   const trend = /semana|promedio|últim|historial|evoluci|progreso/i.test(question) ? (await rows(
     `SELECT COUNT(*) AS days,round(avg(calories)) AS kcal,round(avg(protein_grams)) AS protein,

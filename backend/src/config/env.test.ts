@@ -17,6 +17,13 @@ describe("configuración de entorno", () => {
     );
   });
 
+  it("separa el modelo de Consultas del configurado para comidas", () => {
+    const config = parseEnvironment({ NODE_ENV: "test", GEMINI_MODEL: "gemini-2.5-flash-lite" });
+    expect(config.GEMINI_CONSULTATION_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(config.GEMINI_MODEL).toBe("gemini-2.5-flash-lite");
+    expect(() => parseEnvironment({ NODE_ENV: "test", GEMINI_CONSULTATION_MODEL: "invalid-image" })).toThrow();
+  });
+
   it("rechaza por configuración los modelos dedicados a salida de imagen", () => {
     expect(() =>
       parseEnvironment({

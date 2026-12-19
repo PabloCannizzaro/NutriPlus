@@ -4,7 +4,7 @@ import { rateLimit } from "express-rate-limit";
 import { env } from "../../config/env.js";
 import type { AuthenticatedRequest } from "../../shared/types.js";
 import { AppError } from "../../shared/app-error.js";
-import { consultationListSchema, consultationSchema } from "./consultations.schemas.js";
+import { consultationListSchema, consultationSchema, textConsultationSchema } from "./consultations.schemas.js";
 import * as service from "./consultations.service.js";
 
 export const consultationsRouter = Router();
@@ -16,11 +16,12 @@ const limiter = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: "draft
 const userIdFrom = (request: unknown) => (request as AuthenticatedRequest).auth.userId;
 
 consultationsRouter.post("/", limiter, async (request, response) => {
-  const input = consultationSchema.parse(request.body);
+  const input = textConsultationSchema.parse(request.body);
   response.status(201).json(
     await service.createConsultation({
       userId: userIdFrom(request),
       message: input.message,
+      ...(input.requestId ? { requestId: input.requestId } : {}),
       ...(input.threadId ? { threadId: input.threadId } : {})
     })
   );

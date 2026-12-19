@@ -217,6 +217,21 @@ describe("GeminiNutritionAi", () => {
     expect(generateContent).toHaveBeenCalledTimes(2);
   });
 
+  it("usa y registra el modelo específico de Consultas sin cambiar el análisis de comidas", async () => {
+    const log = vi.fn();
+    const generateContent = vi.fn(async ({model}: GenerateContentParameters) => ({
+      text: model === "gemini-3.5-flash-lite" ? "OK" : JSON.stringify(validAnalysis)
+    }));
+    const ai = new GeminiNutritionAi({
+      config: { ...runtimeConfig, consultationModel: "gemini-3.5-flash-lite" },
+      gatewayFactory: () => ({ generateContent }), log
+    });
+    await expect(ai.consult("QA", null, context)).resolves.toBe("OK");
+    await ai.analyzeMeal(Buffer.from("QA"), "image/jpeg", "QA", context);
+    expect(generateContent.mock.calls.map(([req]) => req.model)).toEqual(["gemini-3.5-flash-lite",runtimeConfig.model]);
+    expect(log.mock.calls.map(([event]) => event.model)).toEqual(["gemini-3.5-flash-lite",runtimeConfig.model]);
+  });
+
   it("no reintenta un modelo inexistente", async () => {
     const { ai, generateContent } = mockAi(async () => {
       throw Object.assign(new Error("modelo privado"), { status: 404 });

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { QueryResultRow } from "pg";
 import request from "supertest";
+import { AppError } from "../shared/app-error.js";
 import { createApp } from "../app.js";
 import { execute, inTransaction, rows } from "../db/pool.js";
 import { setNutritionAiForTests, type NutritionAi } from "../integrations/ai/nutrition-ai.js";
@@ -348,6 +349,23 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
       .get("/api/dashboard")
       .set("Authorization", `Bearer ${tokenA}`);
     expect(after.body.consumed).toEqual(before.body.consumed);
+  });
+
+  it("no deja mensajes sueltos y recupera un reintento sin duplicar el turno", async () => {
+    const input = {requestId:crypto.randomUUID(),message:"QA-" + crypto.randomUUID()};
+    const send = () => request(app).post("/api/consultations")
+      .set("Authorization", "Bearer " + tokenA).send(input);
+    consultationMock.mockRejectedValueOnce(new AppError(503,"AI_MODEL_UNAVAILABLE","QA"));
+    await send().expect(503);
+    expect(await rows("SELECT id FROM consultation_threads WHERE title=$1",[input.message])).toHaveLength(0);
+    const first = await send().expect(201);
+    const replay = await send().expect(201);
+    expect(replay.body).toEqual(first.body);
+    expect(consultationMock).toHaveBeenCalledTimes(2);
+    const history = await request(app).get("/api/consultations")
+      .query({threadId:first.body.threadId}).set("Authorization","Bearer " + tokenA).expect(200);
+    expect(history.body.messages.map((m:{role:string})=>m.role)).toEqual(["user","assistant"]);
+    expect(await rows("SELECT id FROM consultation_threads WHERE title=$1",[input.message])).toHaveLength(1);
   });
 
   it("acepta consultas con imagen sin modificar calorías ni macronutrientes", async () => {

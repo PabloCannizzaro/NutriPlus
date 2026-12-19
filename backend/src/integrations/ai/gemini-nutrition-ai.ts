@@ -49,6 +49,7 @@ export interface GeminiGateway {
 export interface GeminiRuntimeConfig {
   apiKey: string;
   model: string;
+  consultationModel?: string;
   timeoutMs: number;
 }
 
@@ -136,6 +137,7 @@ export class GeminiNutritionAi implements NutritionAi {
       {
         apiKey: env.GEMINI_API_KEY,
         model: env.GEMINI_MODEL,
+        consultationModel: env.GEMINI_CONSULTATION_MODEL,
         timeoutMs: env.GEMINI_TIMEOUT_MS
       };
     this.gatewayFactory = options.gatewayFactory ?? defaultGatewayFactory;
@@ -173,20 +175,21 @@ export class GeminiNutritionAi implements NutritionAi {
 
   private async execute<T>(
     operation: GeminiLogEntry["operation"],
-    requestForAttempt: (attempt: number) => GenerateContentParameters,
+    requestForAttempt: (attempt: number) => Omit<GenerateContentParameters, "model">,
     parse: (response: GeminiResponseLike) => T
   ): Promise<T> {
     const client = this.client();
+    const model = operation === "consult" ? this.config.consultationModel ?? this.config.model : this.config.model;
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       const startedAt = this.now();
       try {
-        const response = await client.generateContent(requestForAttempt(attempt));
+        const response = await client.generateContent({ ...requestForAttempt(attempt), model });
         const value = parse(response);
         this.log({
           event: "nutrition_ai_request",
           provider: "gemini",
           operation,
-          model: this.config.model,
+          model,
           attempt,
           maxAttempts: this.maxAttempts,
           outcome: "success",
@@ -215,7 +218,7 @@ export class GeminiNutritionAi implements NutritionAi {
           event: "nutrition_ai_request",
           provider: "gemini",
           operation,
-          model: this.config.model,
+          model,
           attempt,
           maxAttempts: this.maxAttempts,
           outcome: "error",
@@ -250,7 +253,6 @@ export class GeminiNutritionAi implements NutritionAi {
     return this.execute(
       "analyze_meal",
       (attempt) => ({
-        model: this.config.model,
         contents: [
           {
             role: "user",
@@ -296,7 +298,6 @@ export class GeminiNutritionAi implements NutritionAi {
     return this.execute(
       "consult",
       () => ({
-        model: this.config.model,
         contents: [
           {
             role: "user",
