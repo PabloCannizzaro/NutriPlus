@@ -1,6 +1,13 @@
 import { GeminiNutritionAi } from "./gemini-nutrition-ai.js";
 import type { MealAnalysis } from "../../modules/meals/meal-analysis.schema.js";
 
+import type { GoalType, NutritionTotals } from "../../shared/types.js";
+
+export interface MealContext {
+  goal: GoalType;
+  remaining: NutritionTotals;
+}
+
 export interface NutritionContext {
   userId: string;
   goal: string;
@@ -24,7 +31,7 @@ export interface NutritionAi {
     image: Buffer,
     mimeType: string,
     contextText: string,
-    context?: NutritionContext
+    context?: MealContext
   ): Promise<MealAnalysis>;
   consult(
     message: string,

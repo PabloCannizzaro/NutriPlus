@@ -19,24 +19,14 @@ if (!env.RUN_GEMINI_SMOKE_TEST) {
   const analysis = await ai.analyzeMeal(
     image,
     "image/png",
-    "Prueba técnica: 100 g de banana. Priorizá los gramos exactos indicados.",
-    {
-      userId: "smoke-test-local",
-      goal: "maintenance",
-      heightCm: null,
-      weightKg: null,
-      activityLevel: "unknown",
-      primaryExercise: null,
-      strengthTraining: false,
-      daysPerWeek: 0
-    }
+    "Prueba técnica: 100 g de banana. Priorizá los gramos exactos indicados."
   );
 
   console.info(
     JSON.stringify({
       event: "gemini_smoke_test",
       outcome: "success",
-      model: env.GEMINI_MODEL,
+      model: env.GEMINI_MEAL_MODEL,
       foodsDetected: analysis.foods.length
     })
   );

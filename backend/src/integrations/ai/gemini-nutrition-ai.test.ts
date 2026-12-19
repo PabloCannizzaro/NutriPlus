@@ -25,6 +25,8 @@ const context: NutritionContext = {
   }
 };
 
+const mealContext = { goal: "definition" as const, remaining: context.remaining! };
+
 const validAnalysis = {
   mealName: "Pollo con arroz",
   foods: [
@@ -120,7 +122,7 @@ describe("GeminiNutritionAi", () => {
       Buffer.from([0xff, 0xd8, 0xff]),
       "image/jpeg",
       "Sin aceite",
-      context
+      mealContext
     );
 
     expect(result.mealName).toBe("Pollo con arroz");
@@ -150,6 +152,37 @@ describe("GeminiNutritionAi", () => {
     expect(JSON.stringify(request)).not.toContain(context.userId);
   });
 
+  it("limita el contexto de la foto y separa el comentario de los nutrientes", async () => {
+    const { ai, generateContent } = mockAi(async () => ({
+      text: JSON.stringify({ ...validAnalysis, comment: "Este plato aporta proteínas." })
+    }));
+    const extra = {
+      ...mealContext, userId:"private-id", email:"qa@example.invalid", heightCm:187,
+      facts:"private history", remaining:{ ...mealContext.remaining, weight:85 }
+    };
+    const result = await ai.analyzeMeal(Buffer.from("QA"), "image/jpeg", "QA", extra);
+    const request = generateContent.mock.calls[0]![0];
+    const parts = request.contents as Array<{parts:Array<{text:string}>}>;
+    const prompt = parts[0]!.parts[0]!.text;
+    expect(prompt).toContain(JSON.stringify(mealContext));
+    expect(prompt).not.toMatch(/private|weight|heightCm|email|userId/);
+    expect(request.config?.responseJsonSchema).toMatchObject({properties:{comment:{type:"string"}}});
+    expect(result.warnings[0]).toBe(validAnalysis.warnings[0]);
+    expect(result.warnings[1]).toContain("Este plato aporta proteínas.");
+    expect(result.foods).toEqual(validAnalysis.foods);
+    expect(result.totals).toEqual(validAnalysis.totals);
+    expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it("sin meta diaria mantiene el análisis original y no inventa saldos", async () => {
+    const { ai, generateContent } = mockAi(async () => ({text:JSON.stringify(validAnalysis)}));
+    const result = await ai.analyzeMeal(Buffer.from("QA"), "image/jpeg", "");
+    const request = generateContent.mock.calls[0]![0];
+    expect(JSON.stringify(request.contents)).not.toMatch(/remaining|comment|goal/);
+    expect(request.config?.responseJsonSchema).not.toHaveProperty("properties.comment");
+    expect(result).toEqual(validAnalysis);
+  });
+
   it("reintenta una sola vez un JSON inválido y agrega la corrección al prompt", async () => {
     const responses: GeminiResponseLike[] = [
       { text: "{json inválido" },
@@ -158,7 +191,7 @@ describe("GeminiNutritionAi", () => {
     const { ai, generateContent, sleep } = mockAi(async () => responses.shift()!);
 
     await expect(
-      ai.analyzeMeal(Buffer.from([0x89, 0x50, 0x4e, 0x47]), "image/png", "", context)
+      ai.analyzeMeal(Buffer.from([0x89, 0x50, 0x4e, 0x47]), "image/png", "", mealContext)
     ).resolves.toMatchObject({ mealName: "Pollo con arroz" });
 
     expect(generateContent).toHaveBeenCalledTimes(2);
@@ -178,7 +211,7 @@ describe("GeminiNutritionAi", () => {
     }));
 
     await expectAppError(
-      ai.analyzeMeal(Buffer.from([0xff]), "image/webp", "", context),
+      ai.analyzeMeal(Buffer.from([0xff]), "image/webp", "", mealContext),
       "INVALID_AI_RESPONSE"
     );
     expect(generateContent).toHaveBeenCalledTimes(2);
@@ -227,7 +260,7 @@ describe("GeminiNutritionAi", () => {
       gatewayFactory: () => ({ generateContent }), log
     });
     await expect(ai.consult("QA", null, context)).resolves.toBe("OK");
-    await ai.analyzeMeal(Buffer.from("QA"), "image/jpeg", "QA", context);
+    await ai.analyzeMeal(Buffer.from("QA"), "image/jpeg", "QA", mealContext);
     expect(generateContent.mock.calls.map(([req]) => req.model)).toEqual(["gemini-3.5-flash-lite",runtimeConfig.model]);
     expect(log.mock.calls.map(([event]) => event.model)).toEqual(["gemini-3.5-flash-lite",runtimeConfig.model]);
   });
@@ -270,7 +303,7 @@ describe("GeminiNutritionAi", () => {
     const { ai, generateContent } = mockAi(async () => ({ text: "no debe usarse" }));
 
     await expectAppError(
-      ai.analyzeMeal(Buffer.from("gif"), "image/gif", "", context),
+      ai.analyzeMeal(Buffer.from("gif"), "image/gif", "", mealContext),
       "UNSUPPORTED_IMAGE_TYPE"
     );
     expect(generateContent).not.toHaveBeenCalled();
@@ -326,7 +359,7 @@ describe("GeminiNutritionAi", () => {
     );
 
     const appError = await expectAppError(
-      ai.analyzeMeal(Buffer.from([0xff, 0xd8]), "image/jpeg", "", context),
+      ai.analyzeMeal(Buffer.from([0xff, 0xd8]), "image/jpeg", "", mealContext),
       "AI_REQUEST_REJECTED"
     );
 

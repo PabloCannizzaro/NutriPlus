@@ -1,3 +1,4 @@
+import { balanceNote, mealContext } from "./meal-context.js";
 import crypto from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DateTime } from "luxon";
@@ -166,11 +167,15 @@ export async function analyzeMeal(
 ) {
   const temporary = await saveTemporaryImage(image);
   try {
+    const context = await mealContext(userId);
     const analysis = await getNutritionAi().analyzeMeal(
       image,
       temporary.mimeType,
-      input.contextText
+      input.contextText,
+      context
     );
+    const warnings = [...analysis.warnings];
+    if (context) warnings.push(balanceNote(context, totalsOf(analysis.foods)));
     const draftId = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + env.IMAGE_RETENTION_MINUTES * 60_000);
     await inTransaction(async (connection) => {
@@ -191,7 +196,7 @@ export async function analyzeMeal(
           temporary.path,
           analysis.needsClarification,
           JSON.stringify(analysis.questions),
-          JSON.stringify(analysis.warnings),
+          JSON.stringify(warnings),
           expiresAt
         ],
         connection

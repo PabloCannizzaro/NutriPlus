@@ -14,8 +14,8 @@ import {
   CONSULTATION_SYSTEM_INSTRUCTION,
   MEAL_ANALYSIS_SYSTEM_INSTRUCTION
 } from "./nutrition-ai.prompts.js";
-import { mealAnalysisJsonSchema } from "./nutrition-ai.schemas.js";
-import type { NutritionAi, NutritionContext } from "./nutrition-ai.js";
+import { mealAnalysisJsonSchema, mealWithCommentSchema } from "./nutrition-ai.schemas.js";
+import type { MealContext, NutritionAi, NutritionContext } from "./nutrition-ai.js";
 
 const SUPPORTED_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const BLOCKED_FINISH_REASONS = new Set([
@@ -136,7 +136,7 @@ export class GeminiNutritionAi implements NutritionAi {
       options.config ??
       {
         apiKey: env.GEMINI_API_KEY,
-        model: env.GEMINI_MODEL,
+        model: env.GEMINI_MEAL_MODEL,
         consultationModel: env.GEMINI_CONSULTATION_MODEL,
         timeoutMs: env.GEMINI_TIMEOUT_MS
       };
@@ -246,7 +246,7 @@ export class GeminiNutritionAi implements NutritionAi {
     image: Buffer,
     mimeType: string,
     contextText: string,
-    context?: NutritionContext
+    context?: MealContext
   ): Promise<MealAnalysis> {
     assertSupportedImageMime(mimeType);
     const imageData = image.toString("base64");
@@ -272,7 +272,7 @@ export class GeminiNutritionAi implements NutritionAi {
         config: {
           ...this.requestConfig(MEAL_ANALYSIS_SYSTEM_INSTRUCTION),
           responseMimeType: "application/json",
-          responseJsonSchema: mealAnalysisJsonSchema,
+          responseJsonSchema: context ? mealWithCommentSchema : mealAnalysisJsonSchema,
           temperature: 0.2
         }
       }),
@@ -283,6 +283,16 @@ export class GeminiNutritionAi implements NutritionAi {
           parsed = JSON.parse(text);
         } catch {
           throw new AiFailure("invalid_response", true);
+        }
+        if (context && parsed && typeof parsed === "object" && "comment" in parsed) {
+          const { comment, ...estimate } = parsed;
+          const analysis = validateMealAnalysis(estimate);
+          // Keep the existing Android draft contract. A missing comment must
+          // never force a second upload or invalidate an otherwise valid meal.
+          if (typeof comment === "string" && comment.trim() && comment.length <= 400) {
+            analysis.warnings.push("Para tu objetivo al analizar la foto: " + comment.trim());
+          }
+          return analysis;
         }
         return validateMealAnalysis(parsed);
       }

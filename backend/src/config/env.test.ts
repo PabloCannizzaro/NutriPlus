@@ -11,16 +11,21 @@ describe("configuración de entorno", () => {
     ).toThrow("GEMINI_API_KEY: es obligatoria en producción");
   });
 
-  it("usa gemini-2.5-flash-lite como modelo predeterminado", () => {
-    expect(parseEnvironment({ NODE_ENV: "test" }).GEMINI_MODEL).toBe(
-      "gemini-2.5-flash-lite"
+  it("usa gemini-3.5-flash-lite como modelo predeterminado", () => {
+    expect(parseEnvironment({ NODE_ENV: "test" }).GEMINI_MEAL_MODEL).toBe(
+      "gemini-3.5-flash-lite"
     );
   });
 
   it("separa el modelo de Consultas del configurado para comidas", () => {
     const config = parseEnvironment({ NODE_ENV: "test", GEMINI_MODEL: "gemini-2.5-flash-lite" });
     expect(config.GEMINI_CONSULTATION_MODEL).toBe("gemini-3.5-flash-lite");
-    expect(config.GEMINI_MODEL).toBe("gemini-2.5-flash-lite");
+    expect(config.GEMINI_MEAL_MODEL).toBe("gemini-3.5-flash-lite");
+    const custom = parseEnvironment({ NODE_ENV: "test", GEMINI_MEAL_MODEL: "photo-test" });
+    expect(custom.GEMINI_MEAL_MODEL).toBe("photo-test");
+    expect(custom.GEMINI_CONSULTATION_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(parseEnvironment({ NODE_ENV: "test", GEMINI_MODEL: "legacy-custom" }).GEMINI_MEAL_MODEL).toBe("legacy-custom");
+    expect(() => parseEnvironment({ NODE_ENV: "test", GEMINI_MEAL_MODEL: "invalid-image" })).toThrow();
     expect(() => parseEnvironment({ NODE_ENV: "test", GEMINI_CONSULTATION_MODEL: "invalid-image" })).toThrow();
   });
 

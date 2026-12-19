@@ -121,3 +121,13 @@ export const mealAnalysisJsonSchema = {
     }
   }
 } as const;
+
+export const mealWithCommentSchema = {
+  ...mealAnalysisJsonSchema,
+  propertyOrdering: [...mealAnalysisJsonSchema.propertyOrdering, "comment"],
+  required: [...mealAnalysisJsonSchema.required, "comment"],
+  properties: {
+    ...mealAnalysisJsonSchema.properties,
+    comment: { type: "string", description: "Comentario orientativo breve, sin cifras ni prescripciones." }
+  }
+} as const;

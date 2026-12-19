@@ -39,7 +39,8 @@ export const envSchema = z
     JWT_REFRESH_TTL: z.string().default("30d"),
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     GEMINI_API_KEY: z.string().trim().default(""),
-    GEMINI_MODEL: textModel.default("gemini-2.5-flash-lite"),
+    GEMINI_MODEL: textModel.default("gemini-3.5-flash-lite"),
+    GEMINI_MEAL_MODEL: textModel.optional(),
     GEMINI_CONSULTATION_MODEL: textModel.default("gemini-3.5-flash-lite"),
     GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
     RUN_GEMINI_SMOKE_TEST: booleanFromString,
@@ -69,7 +70,13 @@ export function parseEnvironment(values: NodeJS.ProcessEnv) {
       .join("; ");
     throw new Error(`Configuración inválida: ${details}`);
   }
-  return parsed.data;
+  // Older Blueprints pin 2.5, which returns 404 for this project.
+  const legacy = parsed.data.GEMINI_MODEL;
+  return {
+    ...parsed.data,
+    GEMINI_MEAL_MODEL: parsed.data.GEMINI_MEAL_MODEL ??
+      (legacy === "gemini-2.5-flash-lite" ? "gemini-3.5-flash-lite" : legacy)
+  };
 }
 
 export const env = parseEnvironment(process.env);

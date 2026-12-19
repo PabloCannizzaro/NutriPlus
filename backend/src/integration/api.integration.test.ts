@@ -266,6 +266,12 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
     expect(analyzed.body.items).toHaveLength(2);
     draftId = analyzed.body.id;
     expect(analysisMock).toHaveBeenCalledTimes(1);
+    expect(analysisMock).toHaveBeenCalledWith(expect.any(Buffer),"image/jpeg","180 g de lomo, sin aceite",{
+      goal:"definition", remaining:before.body.remaining
+    });
+    expect(analyzed.body.warnings).toContain("La cantidad de aceite no puede verificarse con la imagen.");
+    const kcal = Math.round(Math.max(0, before.body.remaining.calories - 560));
+    expect(analyzed.body.warnings.at(-1)).toContain(kcal + " kcal");
 
     const after = await request(app)
       .get("/api/dashboard")
@@ -314,6 +320,7 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
   });
 
   it("descarta otro borrador sin registrar una comida", async () => {
+    const day = await request(app).get("/api/dashboard").set("Authorization", "Bearer " + tokenA);
     const analyzed = await request(app)
       .post("/api/meals/analyze")
       .set("Authorization", `Bearer ${tokenA}`)
@@ -322,6 +329,8 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
       .attach("image", jpeg, { filename: "discard.jpg", contentType: "image/jpeg" });
     expect(analyzed.status).toBe(201);
 
+    expect(analysisMock).toHaveBeenCalledWith(expect.any(Buffer), "image/jpeg", expect.any(String),
+      {goal:"definition",remaining:day.body.remaining});
     const discarded = await request(app)
       .delete(`/api/meals/drafts/${analyzed.body.id}`)
       .set("Authorization", `Bearer ${tokenA}`);
