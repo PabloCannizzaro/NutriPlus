@@ -24,7 +24,7 @@ describe("configuración de entorno", () => {
     const custom = parseEnvironment({ NODE_ENV: "test", GEMINI_MEAL_MODEL: "photo-test" });
     expect(custom.GEMINI_MEAL_MODEL).toBe("photo-test");
     expect(custom.GEMINI_CONSULTATION_MODEL).toBe("gemini-3.5-flash-lite");
-    expect(parseEnvironment({ NODE_ENV: "test", GEMINI_MODEL: "legacy-custom" }).GEMINI_MEAL_MODEL).toBe("legacy-custom");
+    expect(parseEnvironment({ NODE_ENV: "test", GEMINI_MODEL: "legacy-custom" }).GEMINI_MEAL_MODEL).toBe("gemini-3.5-flash-lite");
     expect(() => parseEnvironment({ NODE_ENV: "test", GEMINI_MEAL_MODEL: "invalid-image" })).toThrow();
     expect(() => parseEnvironment({ NODE_ENV: "test", GEMINI_CONSULTATION_MODEL: "invalid-image" })).toThrow();
   });

@@ -1,14 +1,10 @@
 import { GoogleGenAI, type GenerateContentParameters } from "@google/genai";
-import dotenv from "dotenv";
+import { env } from "../config/env.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { extractGeminiProviderError } from "../integrations/ai/nutrition-ai.errors.js";
 import { mealAnalysisJsonSchema } from "../integrations/ai/nutrition-ai.schemas.js";
 
-dotenv.config({ path: path.resolve(process.cwd(), "../.env"), quiet: true });
-dotenv.config({ quiet: true });
-
-const DEFAULT_MODEL = "gemini-3.1-flash-lite";
 const REQUEST_TIMEOUT_MS = 60_000;
 
 // PNG 1x1 válido generado localmente. No contiene fotografías ni datos de usuario.
@@ -451,7 +447,7 @@ export async function main(): Promise<number> {
     return 1;
   }
 
-  const model = process.env["GEMINI_MODEL"]?.trim() || DEFAULT_MODEL;
+  const model = env.GEMINI_MEAL_MODEL;
   const client = new GoogleGenAI({ apiKey });
   for (const diagnosticCase of diagnosticCases(model)) {
     const result = await executeCase(client, diagnosticCase, apiKey);

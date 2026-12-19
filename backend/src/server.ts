@@ -9,6 +9,11 @@ import { cleanupExpiredImages } from "./storage/images.js";
 
 const app = createApp();
 const server = app.listen(env.PORT, "0.0.0.0", () => {
+  process.stdout.write(JSON.stringify({
+    event: "meal_ai_config",
+    model: env.GEMINI_MEAL_MODEL === "gemini-3.5-flash-lite" ? "gemini-3.5-flash-lite" : "custom",
+    revision: process.env.RENDER_GIT_COMMIT?.match(/^[a-f0-9]{40}$/)?.[0].slice(0, 7) ?? "local"
+  }) + "\n");
   process.stdout.write(`M-Team Nutri backend escuchando en 0.0.0.0:${env.PORT}\n`);
 });
 

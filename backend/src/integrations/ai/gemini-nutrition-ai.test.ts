@@ -98,6 +98,40 @@ async function expectAppError(promise: Promise<unknown>, code: string): Promise<
 }
 
 describe("GeminiNutritionAi", () => {
+  it.each([undefined, "gemini-2.5-flash-lite", "models/gemini-2.5-flash-lite", "photo-test"])(
+    "selecciona el modelo de fotos al arrancar con override %s",
+    async (override) => {
+      vi.stubEnv("GEMINI_API_KEY", "mock-only");
+      vi.stubEnv("GEMINI_MODEL", "gemini-2.5-flash-lite");
+      vi.stubEnv("GEMINI_MEAL_MODEL", override);
+      vi.resetModules();
+      try {
+        const { GeminiNutritionAi: RuntimeAi } = await import("./gemini-nutrition-ai.js");
+        const generateContent = vi.fn(async (request: GenerateContentParameters) => {
+          if (request.model.includes("2.5")) throw Object.assign(new Error(), { status: 404 });
+          return { text: JSON.stringify(validAnalysis) };
+        });
+        const ai = new RuntimeAi({ gatewayFactory: () => ({ generateContent }), log: () => {} });
+        await ai.analyzeMeal(Buffer.from([1]), "image/jpeg", "", mealContext);
+        expect(generateContent).toHaveBeenCalledTimes(1);
+        expect(generateContent.mock.calls[0]![0].model).toBe(
+          override === "photo-test" ? override : "gemini-3.5-flash-lite"
+        );
+      } finally {
+        vi.unstubAllEnvs();
+        vi.resetModules();
+      }
+    }
+  );
+
+  it("no reenvia la foto si el proveedor devuelve 404", async () => {
+    const { ai, generateContent } = mockAi(async () => {
+      throw Object.assign(new Error(), { status: 404 });
+    });
+    await expectAppError(ai.analyzeMeal(Buffer.from([1]), "image/webp", ""), "AI_MODEL_UNAVAILABLE");
+    expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+
   it("falla de forma controlada sin clave y no crea el cliente", async () => {
     const gatewayFactory = vi.fn();
     const ai = new GeminiNutritionAi({
