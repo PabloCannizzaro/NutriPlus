@@ -28,8 +28,12 @@ export interface AuthResult extends TokenPair {
   };
 }
 
+function publicProfile({ id, email, name }: AuthResult["user"]): AuthResult["user"] {
+  return { id, email, name };
+}
+
 async function startSession(
-  user: { id: string; email: string; name: string },
+  user: AuthResult["user"],
   deviceName?: string
 ): Promise<AuthResult> {
   const sessionId = crypto.randomUUID();
@@ -42,7 +46,7 @@ async function startSession(
     refreshTokenExpiresAt: tokens.refreshTokenExpiresAt,
     ...(deviceName ? { deviceName } : {})
   });
-  return { ...tokens, user };
+  return { ...tokens, user: publicProfile(user) };
 }
 
 export async function register(input: RegisterInput): Promise<AuthResult> {
@@ -97,7 +101,7 @@ export async function refresh(refreshToken: string): Promise<AuthResult> {
   if (!rotated) throw unauthorized();
   return {
     ...tokens,
-    user: { id: user.id, email: user.email, name: user.name }
+    user: publicProfile(user)
   };
 }
 
