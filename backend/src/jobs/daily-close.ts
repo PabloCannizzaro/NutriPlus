@@ -12,7 +12,7 @@ export async function closeDueDays(): Promise<number> {
   const users = await rows<UserTimezoneRow>("SELECT user_id, timezone FROM user_profiles");
   for (const user of users) {
     const yesterday = DateTime.now().setZone(user.timezone).minus({ days: 1 }).toISODate()!;
-    await recalculateDay(user.user_id, yesterday, true);
+    await recalculateDay(user.user_id, yesterday);
   }
   return users.length;
 }

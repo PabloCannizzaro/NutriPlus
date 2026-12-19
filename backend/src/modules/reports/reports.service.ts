@@ -3,17 +3,17 @@ import { DateTime } from "luxon";
 import { rows } from "../../db/pool.js";
 import { AppError } from "../../shared/app-error.js";
 import { getDashboard } from "../dashboard/dashboard.service.js";
-import { localDateRange } from "../meals/meals.service.js";
-import { recalculateDay, userTimezone } from "./daily.service.js";
+import { recordStatus, userTimezone } from "./daily.service.js";
 
 interface SummaryRow extends QueryResultRow {
-  summary_date: string | Date;
+  summary_date: string;
   calories: number;
   protein_grams: number;
   carbohydrate_grams: number;
   fat_grams: number;
   meal_count: number;
-  status: "pending" | "completed" | "incomplete" | "no_records";
+  target_calories: number | null;
+  activity: Record<string, unknown> | null;
 }
 
 interface WeightPointRow extends QueryResultRow {
@@ -24,10 +24,6 @@ interface WeightPointRow extends QueryResultRow {
 interface FrequentMealRow extends QueryResultRow {
   meal_name: string;
   frequency: number;
-}
-
-function dateValue(value: string | Date): string {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 }
 
 export async function dailyReport(userId: string, date?: string) {
@@ -48,20 +44,26 @@ async function rangeReport(userId: string, startDate: string, endDate: string) {
   }
   const days = Math.floor(end.diff(start, "days").days) + 1;
   if (days > 366) throw new AppError(400, "DATE_RANGE_TOO_LARGE", "El rango no puede superar un año");
-  for (let index = 0; index < days; index += 1) {
-    const date = start.plus({ days: index }).toISODate()!;
-    await recalculateDay(userId, date, date < DateTime.now().setZone(timezone).toISODate()!);
-  }
+  const today = DateTime.now().setZone(timezone).toISODate()!;
   const rangeStart = start.startOf("day").toUTC().toJSDate();
   const rangeEnd = end.plus({ days: 1 }).startOf("day").toUTC().toJSDate();
-  const [summaries, weights, frequentMeals] = await Promise.all([
+  const [summaries, weights, frequentMeals, profile] = await Promise.all([
     rows<SummaryRow>(
-      `SELECT summary_date, calories, protein_grams, carbohydrate_grams,
-              fat_grams, meal_count, status
-       FROM daily_summaries
-       WHERE user_id = $1 AND summary_date BETWEEN $2 AND $3
-       ORDER BY summary_date`,
-      [userId, startDate, endDate]
+      `SELECT to_char(d.day, 'YYYY-MM-DD') AS summary_date, t.calories AS target_calories, t.calculation - 'inputs' AS activity,
+              (array_agg(i.id ORDER BY m.consumed_at) FILTER (WHERE i.id IS NOT NULL))[1] AS image_id,
+              (array_agg(m.id ORDER BY m.consumed_at) FILTER (WHERE i.id IS NOT NULL))[1] AS meal_id,
+              COALESCE(SUM(m.total_calories), 0) AS calories,
+              COALESCE(SUM(m.total_protein_grams), 0) AS protein_grams,
+              COALESCE(SUM(m.total_carbohydrate_grams), 0) AS carbohydrate_grams,
+              COALESCE(SUM(m.total_fat_grams), 0) AS fat_grams, COUNT(m.id) AS meal_count
+       FROM generate_series($2::timestamp, $3::timestamp, interval '1 day') AS d(day)
+       LEFT JOIN daily_targets t ON t.user_id=$1 AND t.target_date=d.day::date
+       LEFT JOIN meals m ON m.user_id = $1
+         AND m.consumed_at >= (d.day AT TIME ZONE $4)
+         AND m.consumed_at < ((d.day + interval '1 day') AT TIME ZONE $4)
+       LEFT JOIN meal_images i ON i.user_id=$1 AND i.meal_id=m.id AND i.status='ready'
+       GROUP BY d.day,t.calories,t.calculation ORDER BY d.day`,
+      [userId, startDate, endDate, timezone]
     ),
     rows<WeightPointRow>(
       `SELECT weight_kg, recorded_at FROM weight_records
@@ -74,11 +76,12 @@ async function rangeReport(userId: string, startDate: string, endDate: string) {
        WHERE user_id = $1 AND consumed_at >= $2 AND consumed_at < $3
        GROUP BY meal_name ORDER BY frequency DESC, meal_name LIMIT 5`,
       [userId, rangeStart, rangeEnd]
-    )
+    ),
+    rows("SELECT current_weight_kg,target_weight_kg FROM user_profiles WHERE user_id=$1",[userId])
   ]);
-  const recordedDays = summaries.filter((day) => day.meal_count > 0);
+  const recordedDays = summaries.filter((day) => day.meal_count > 0 && day.summary_date <= today);
   const divisor = recordedDays.length || 1;
-  const sum = summaries.reduce(
+  const sum = recordedDays.reduce(
     (total, day) => ({
       calories: total.calories + day.calories,
       protein: total.protein + day.protein_grams,
@@ -87,8 +90,7 @@ async function rangeReport(userId: string, startDate: string, endDate: string) {
     }),
     { calories: 0, protein: 0, carbohydrate: 0, fat: 0 }
   );
-  const completedDays = summaries.filter((day) => day.status === "completed").length;
-  const noRecordDays = summaries.filter((day) => day.status === "no_records").length;
+  const noRecordDays = summaries.filter((day) => day.meal_count === 0 && day.summary_date <= today).length;
   return {
     startDate,
     endDate,
@@ -98,11 +100,13 @@ async function rangeReport(userId: string, startDate: string, endDate: string) {
       carbohydrateGrams: Number((sum.carbohydrate / divisor).toFixed(1)),
       fatGrams: Number((sum.fat / divisor).toFixed(1))
     },
-    completedDays,
+    recordedDays: recordedDays.length,
     noRecordDays,
-    incompleteDays: summaries.filter((day) => day.status === "incomplete").length,
-    compliancePercentage: Number(((completedDays / days) * 100).toFixed(1)),
+    completedDays: 0,
+    incompleteDays: 0,
+    compliancePercentage: 0,
     weight: {
+      current:profile[0]?.current_weight_kg ?? null, target:profile[0]?.target_weight_kg ?? null,
       initial: weights[0]?.weight_kg ?? null,
       final: weights.at(-1)?.weight_kg ?? null,
       change:
@@ -119,13 +123,16 @@ async function rangeReport(userId: string, startDate: string, endDate: string) {
       frequency: meal.frequency
     })),
     days: summaries.map((day) => ({
-      date: dateValue(day.summary_date),
+      date: day.summary_date,
+      targetCalories: day.target_calories,
+      activity: day.activity,
+      imageId: day.image_id, mealId: day.meal_id,
       calories: day.calories,
       proteinGrams: day.protein_grams,
       carbohydrateGrams: day.carbohydrate_grams,
       fatGrams: day.fat_grams,
       mealCount: day.meal_count,
-      status: day.status
+      status: day.summary_date > today ? "future" : recordStatus(day.meal_count)
     }))
   };
 }
@@ -149,43 +156,5 @@ export async function monthlyReport(userId: string, month?: string) {
     base.startOf("month").toISODate()!,
     base.endOf("month").toISODate()!
   );
-  let longest = 0;
-  let current = 0;
-  for (const day of report.days) {
-    current = day.status === "completed" ? current + 1 : 0;
-    longest = Math.max(longest, current);
-  }
-  return { ...report, month: base.toFormat("yyyy-MM"), longestStreak: longest };
-}
-
-export async function streakReport(userId: string) {
-  const timezone = await userTimezone(userId);
-  const now = DateTime.now().setZone(timezone);
-  const startDate = now.startOf("month").toISODate()!;
-  const endDate = now.endOf("month").toISODate()!;
-  const [streak, days] = await Promise.all([
-    rows<QueryResultRow & { current_streak: number; best_streak: number }>(
-      "SELECT current_streak, best_streak FROM streaks WHERE user_id = $1",
-      [userId]
-    ),
-    rows<SummaryRow>(
-      `SELECT summary_date, calories, protein_grams, carbohydrate_grams,
-              fat_grams, meal_count, status
-       FROM daily_summaries
-       WHERE user_id = $1 AND summary_date BETWEEN $2 AND $3
-       ORDER BY summary_date`,
-      [userId, startDate, endDate]
-    )
-  ]);
-  const completed = days.filter((day) => day.status === "completed").length;
-  return {
-    current: streak[0]?.current_streak ?? 0,
-    best: streak[0]?.best_streak ?? 0,
-    completedDaysInMonth: completed,
-    compliancePercentage: Number(((completed / (now.daysInMonth ?? 30)) * 100).toFixed(1)),
-    calendar: days.map((day) => ({
-      date: dateValue(day.summary_date),
-      status: day.status
-    }))
-  };
+  return { ...report, month: base.toFormat("yyyy-MM"), longestStreak: 0 };
 }

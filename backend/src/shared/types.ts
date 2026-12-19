@@ -1,6 +1,6 @@
 import type { Request } from "express";
 
-export type GoalType = "definition" | "maintain_weight" | "gradual_loss";
+export type GoalType = "definition" | "maintain_weight" | "gradual_loss" | "muscle_gain";
 export type BiologicalSex = "female" | "male" | "unspecified";
 export type ActivityLevel = "sedentary" | "light" | "moderate" | "high" | "very_high";
 export type MealType = "breakfast" | "lunch" | "snack" | "dinner" | "other";
@@ -26,4 +26,3 @@ export interface MealItemInput extends NutritionTotals {
   cookingMethod: string;
   confidence?: number;
 }
-

@@ -1,8 +1,20 @@
 import { z } from "zod";
 import { goalTypeSchema, isoDateSchema } from "../../shared/validation.js";
 
+const description = z.string().trim().max(250);
+export const preferences = z.object({
+  work: description.optional(), routine: description.optional(), intensity: description.optional(),
+  food: description.optional(), avoid: description.optional(), restrictions: description.optional(),
+  allergies: description.optional(), meals: z.number().int().min(1).max(15).optional(),
+  schedule: description.optional(), goalDate: z.iso.date().optional(), pace: description.optional(),
+  preserveMuscle: z.boolean().optional(), surplusPercent: z.number().min(3).max(8).optional(),
+  professionalReview: z.boolean().optional(), dailyOnly: z.boolean().optional()
+});
+export type Preferences = z.infer<typeof preferences>;
+
 export const updateProfileSchema = z
   .object({
+    preferences: preferences.optional(),
     name: z.string().trim().min(2).max(120).optional(),
     email: z.email().max(254).transform((value) => value.trim().toLowerCase()).optional(),
     birthDate: isoDateSchema.nullable().optional(),
@@ -11,7 +23,7 @@ export const updateProfileSchema = z
     currentWeightKg: z.number().min(25).max(500).nullable().optional(),
     targetWeightKg: z.number().min(25).max(500).nullable().optional(),
     activityLevel: z.enum(["sedentary", "light", "moderate", "high", "very_high"]).optional(),
-    timezone: z.string().min(3).max(64).optional()
+    timezone: z.string().min(3).max(64).refine(zone => { try { new Intl.DateTimeFormat("es",{timeZone:zone}); return true; } catch { return false; } }).optional()
   })
   .refine((input) => Object.keys(input).length > 0, "No se enviaron cambios");
 
@@ -36,6 +48,11 @@ export const updateGoalSchema = z
     fatGrams: z.number().min(0).max(1000).optional()
   })
   .superRefine((input, context) => {
+    if (!input.useRecommendation && input.calories && input.proteinGrams != null &&
+        input.carbohydrateGrams != null && input.fatGrams != null &&
+        Math.abs(input.calories - 4 * (input.proteinGrams + input.carbohydrateGrams) - 9 * input.fatGrams) > 10) {
+      context.addIssue({code:"custom",message:"Las calorías no coinciden con los macros",path:["calories"]});
+    }
     if (
       !input.useRecommendation &&
       [input.calories, input.proteinGrams, input.carbohydrateGrams, input.fatGrams].some(
@@ -52,6 +69,5 @@ export const updateGoalSchema = z
 
 export const weightSchema = z.object({
   weightKg: z.number().min(25).max(500),
-  recordedAt: z.iso.datetime({ offset: true }).default(() => new Date().toISOString())
+  recordedAt: z.iso.datetime({ offset: true }).refine(t=>Date.parse(t)<=Date.now()+60000,"La fecha no puede ser futura").default(() => new Date().toISOString())
 });
-

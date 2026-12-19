@@ -1,3 +1,4 @@
+import { cleanupPhotos } from "./storage/meal-photos.js";
 import cron from "node-cron";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
@@ -16,6 +17,7 @@ cron.schedule("5 * * * *", async () => {
     await closeDueDays();
     await cleanupExpiredDrafts();
     await cleanupExpiredImages();
+    await cleanupPhotos();
   } catch (error) {
     process.stderr.write(
       JSON.stringify({

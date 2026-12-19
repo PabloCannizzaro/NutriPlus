@@ -84,17 +84,21 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
       "daily_targets",
       "exercise_profiles",
       "goal_history",
+      "image_cleanup",
       "meal_draft_items",
       "meal_drafts",
+      "meal_images",
       "meal_items",
       "meals",
       "schema_migrations",
       "streaks",
+      "target_revisions",
       "user_goals",
       "user_profiles",
       "user_sessions",
       "users",
-      "weight_records"
+      "weight_records",
+      "workout_versions"
     ];
     expect(tables.map((row) => row.table_name)).toEqual(expected);
 
@@ -105,6 +109,7 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
       expect.arrayContaining([
         "202607300001_initial_schema.sql",
         "202607300002_compliance_rules.sql",
+        "202612180001_personalization.sql",
         "seed:supabase/seed.sql"
       ])
     );
@@ -368,7 +373,7 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
     expect(after.body.consumed).toEqual(before.body.consumed);
   });
 
-  it("edita fecha/valores, calcula racha y protege el detalle entre usuarios", async () => {
+  it("edita fecha/valores, registra el día sin evaluar cumplimiento y protege el detalle entre usuarios", async () => {
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1_000).toISOString();
     const updated = await request(app)
       .put(`/api/meals/${mealId}`)
@@ -396,14 +401,17 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
       .get("/api/reports/weekly")
       .set("Authorization", `Bearer ${tokenA}`);
     expect(weekly.status).toBe(200);
-    expect(weekly.body.completedDays).toBeGreaterThanOrEqual(1);
+    expect(weekly.body.recordedDays).toBeGreaterThanOrEqual(1);
 
     const streak = await request(app)
       .get("/api/streak")
       .set("Authorization", `Bearer ${tokenA}`);
     expect(streak.status).toBe(200);
-    expect(streak.body.current).toBeGreaterThanOrEqual(1);
+    expect(streak.body).toMatchObject({ current: 0, best: 0, calendar: [] });
 
+    const page = await request(app).get("/api/meals/timeline?limit=1&image=without").set("Authorization","Bearer "+tokenA);
+    expect(page.status).toBe(200);
+    expect(page.body.meals[0]?.id).toBe(mealId);
     const isolated = await request(app)
       .get(`/api/meals/${mealId}`)
       .set("Authorization", `Bearer ${tokenB}`);
@@ -426,5 +434,22 @@ suite("API REST con PostgreSQL y Gemini simulado", () => {
       .set("Authorization", `Bearer ${tokenA}`);
     expect(weekly.status).toBe(200);
     expect(weekly.body.days.some((day: { mealCount: number }) => day.mealCount > 0)).toBe(false);
+  });
+
+  it("versiona una rutina, evita duplicados y aísla las cuentas",async()=>{
+    const auth="Bearer "+tokenA;
+    const dashboard=await request(app).get("/api/dashboard").set("Authorization",auth);
+    const date=dashboard.body.date;
+    const plan={date,revision:0,requestId:crypto.randomUUID(),activities:[]};
+    const save=()=>request(app).put("/api/workouts/plan").set("Authorization",auth).send(plan);
+    const first=await save();
+    expect(first.status).toBe(200);
+    expect(first.body.week.revision).toBeGreaterThan(0);
+    expect((await save()).body.week.revision).toBe(first.body.week.revision);
+    const other=await request(app).get("/api/workouts/day").query({date}).set("Authorization","Bearer "+tokenB);
+    expect(other.body.configured).toBe(false);
+    const stale=await request(app).put("/api/workouts/plan").set("Authorization",auth)
+      .send({...plan,requestId:crypto.randomUUID()});
+    expect(stale.status).toBe(409);
   });
 });

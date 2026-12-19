@@ -243,7 +243,7 @@ export class GeminiNutritionAi implements NutritionAi {
     image: Buffer,
     mimeType: string,
     contextText: string,
-    context: NutritionContext
+    context?: NutritionContext
   ): Promise<MealAnalysis> {
     assertSupportedImageMime(mimeType);
     const imageData = image.toString("base64");

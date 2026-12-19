@@ -4,8 +4,7 @@ import { execute, rows } from "../../db/pool.js";
 import { getNutritionAi } from "../../integrations/ai/nutrition-ai.js";
 import { notFound } from "../../shared/app-error.js";
 import { detectImageMime } from "../../storage/images.js";
-import { getDashboard } from "../dashboard/dashboard.service.js";
-import { nutritionContext } from "../meals/meals.service.js";
+import { personalizedContext, cleanText } from "./context.js";
 
 interface ThreadRow extends QueryResultRow {
   id: string;
@@ -54,11 +53,9 @@ export async function createConsultation(params: {
      VALUES ($1, $2, 'user', $3, $4)`,
     [userMessageId, threadId, params.message, Boolean(params.image)]
   );
-  const dashboard = await getDashboard(params.userId);
-  const context = await nutritionContext(params.userId);
-  context.remaining = dashboard.remaining;
+  const context = await personalizedContext(params.userId, threadId, userMessageId, params.message);
   const answer = await getNutritionAi().consult(
-    params.message,
+    cleanText(params.message),
     params.image && imageInfo
       ? { data: params.image, mimeType: imageInfo.mimeType }
       : null,

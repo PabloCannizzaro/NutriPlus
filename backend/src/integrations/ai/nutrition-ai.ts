@@ -10,6 +10,7 @@ export interface NutritionContext {
   primaryExercise: string | null;
   strengthTraining: boolean;
   daysPerWeek: number;
+  facts?: string;
   remaining?: {
     calories: number;
     proteinGrams: number;
@@ -23,7 +24,7 @@ export interface NutritionAi {
     image: Buffer,
     mimeType: string,
     contextText: string,
-    context: NutritionContext
+    context?: NutritionContext
   ): Promise<MealAnalysis>;
   consult(
     message: string,

@@ -25,6 +25,7 @@ export const updateDraftSchema = z.object({
 });
 
 export const confirmDraftSchema = z.object({
+  imageId: z.uuid().optional(),
   mealType: mealTypeSchema.optional(),
   consumedAt: z.iso.datetime({ offset: true }).default(() => new Date().toISOString())
 });
@@ -36,10 +37,14 @@ export const updateMealSchema = z.object({
   items: z.array(mealItemInputSchema.omit({ confidence: true })).min(1).max(50)
 });
 
+// A client-generated UUID stays stable while retrying one manual entry.
+export const createMealSchema = updateMealSchema.extend({
+  requestId: z.uuidv4().optional()
+});
+
 export const mealListQuerySchema = z.object({
   from: z.iso.datetime({ offset: true }).optional(),
   to: z.iso.datetime({ offset: true }).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().min(0).default(0)
 });
-

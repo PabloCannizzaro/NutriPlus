@@ -1,3 +1,4 @@
+import { workouts } from "./modules/workouts/routes.js";
 import crypto from "node:crypto";
 import cors from "cors";
 import express from "express";
@@ -38,6 +39,7 @@ export function createApp() {
   });
   app.use("/api/auth", authRouter);
   app.use("/api/user", authenticate, userRouter);
+  app.use("/api/workouts", authenticate, workouts);
   app.use("/api/dashboard", authenticate, dashboardRouter);
   app.use("/api/meals", authenticate, mealsRouter);
   app.use("/api/consultations", authenticate, consultationsRouter);
@@ -48,4 +50,3 @@ export function createApp() {
   app.use(errorHandler);
   return app;
 }
-

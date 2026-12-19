@@ -1,3 +1,4 @@
+import { recalculateDayWithConnection, userTimezone } from "../reports/daily.service.js";
 import crypto from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { DateTime } from "luxon";
@@ -6,6 +7,7 @@ import { AppError, notFound } from "../../shared/app-error.js";
 import type { ActivityLevel, BiologicalSex, GoalType } from "../../shared/types.js";
 import { calculateNutrition, type NutritionRecommendation } from "./nutrition-calculator.js";
 import type {
+  Preferences,
   exerciseProfileSchema,
   updateGoalSchema,
   updateProfileSchema,
@@ -14,6 +16,8 @@ import type {
 import type { z } from "zod";
 
 interface ProfileRow extends QueryResultRow {
+  preferences: Preferences;
+  weight_updated_at: Date | null;
   user_id: string;
   email: string;
   name: string;
@@ -42,7 +46,7 @@ interface ProfileRow extends QueryResultRow {
 export async function getProfileRow(userId: string): Promise<ProfileRow> {
   const result = await rows<ProfileRow>(
     `SELECT
-       u.id AS user_id, u.email, p.name, p.birth_date, p.biological_sex,
+       u.id AS user_id, u.email, EXISTS (SELECT 1 FROM workout_versions v WHERE v.user_id=u.id AND v.kind='plan') AS has_plan, p.preferences, p.weight_updated_at, p.name, to_char(p.birth_date, 'YYYY-MM-DD') AS birth_date, p.biological_sex,
        p.height_cm, p.current_weight_kg, p.target_weight_kg, p.activity_level, p.timezone,
        e.exercises, e.primary_exercise, e.strength_training, e.days_per_week, e.session_minutes,
        g.goal_type, g.calories, g.protein_grams, g.carbohydrate_grams, g.fat_grams,
@@ -69,6 +73,9 @@ const toIsoDate = (value: string | Date | null): string | null => {
 export function mapProfile(row: ProfileRow) {
   return {
     id: row.user_id,
+    hasPlan: row.has_plan,
+    preferences: row.preferences,
+    weightUpdatedAt: row.weight_updated_at?.toISOString() ?? null,
     email: row.email,
     name: row.name,
     birthDate: toIsoDate(row.birth_date),
@@ -125,6 +132,7 @@ export async function updateProfile(userId: string, input: ProfileInput) {
     const fields: string[] = [];
     const params: unknown[] = [];
     const mapping: Array<[keyof ProfileInput, string]> = [
+      ["preferences", "preferences"],
       ["name", "name"],
       ["birthDate", "birth_date"],
       ["biologicalSex", "biological_sex"],
@@ -137,6 +145,7 @@ export async function updateProfile(userId: string, input: ProfileInput) {
     for (const [key, column] of mapping) {
       if (input[key] !== undefined) {
         params.push(input[key]);
+        if (key === "currentWeightKg") fields.push("weight_updated_at = CASE WHEN current_weight_kg IS DISTINCT FROM $" + params.length + " THEN now() ELSE weight_updated_at END");
         fields.push(`${column} = $${params.length}`);
       }
     }
@@ -146,6 +155,8 @@ export async function updateProfile(userId: string, input: ProfileInput) {
         [...params, userId],
         connection
       );
+      const zone = await userTimezone(userId,connection);
+      await recalculateDayWithConnection(userId,DateTime.now().setZone(zone).toISODate()!,connection);
     }
   });
   return getProfile(userId);
@@ -154,14 +165,15 @@ export async function updateProfile(userId: string, input: ProfileInput) {
 type ExerciseInput = z.infer<typeof exerciseProfileSchema>;
 
 export async function updateExerciseProfile(userId: string, input: ExerciseInput) {
-  await execute(
+  await inTransaction(async connection => {
+    const result = await execute(
     `UPDATE exercise_profiles SET
       exercises = $1,
       primary_exercise = $2,
       strength_training = $3,
       days_per_week = $4,
       session_minutes = $5
-    WHERE user_id = $6`,
+    WHERE user_id = $6 AND NOT EXISTS (SELECT 1 FROM workout_versions WHERE user_id=$6 AND kind='plan')`,
     [
       input.exercises,
       input.primaryExercise,
@@ -169,8 +181,13 @@ export async function updateExerciseProfile(userId: string, input: ExerciseInput
       input.daysPerWeek,
       input.sessionMinutes,
       userId
-    ]
-  );
+    ],connection
+    );
+    if (result.rowCount) {
+      const zone=await userTimezone(userId,connection);
+      await recalculateDayWithConnection(userId,DateTime.now().setZone(zone).toISODate()!,connection);
+    }
+  });
   return getProfile(userId);
 }
 
@@ -193,6 +210,10 @@ function recommendationFrom(row: ProfileRow, goalType: GoalType): NutritionRecom
       strengthTraining: Boolean(row.strength_training),
       daysPerWeek: row.days_per_week,
       sessionMinutes: row.session_minutes,
+      today: DateTime.now().setZone(row.timezone).toISODate()!,
+      surplusPercent: row.preferences.surplusPercent ?? 5,
+      preserveMuscle: row.preferences.preserveMuscle ?? false,
+      professionalReview: row.preferences.professionalReview ?? false,
       goalType
     });
   } catch (error) {
@@ -219,6 +240,7 @@ export async function updateGoal(userId: string, input: GoalInput) {
     proteinGrams: input.proteinGrams!,
     carbohydrateGrams: input.carbohydrateGrams!,
     fatGrams: input.fatGrams!,
+    estimatedSurplusCalories: 0,
     estimatedDeficitCalories: 0,
     estimatedWeeklyChangeKg: 0,
     maintenanceCalories: input.calories!,
@@ -228,6 +250,7 @@ export async function updateGoal(userId: string, input: GoalInput) {
   const dailyTargetId = crypto.randomUUID();
 
   await inTransaction(async (connection) => {
+    await rows("SELECT user_id FROM user_profiles WHERE user_id=$1 FOR UPDATE",[userId],connection);
     await execute(
       `UPDATE goal_history
           SET effective_to = ($1::date - INTERVAL '1 day')::date
@@ -236,18 +259,18 @@ export async function updateGoal(userId: string, input: GoalInput) {
       connection
     );
     await execute(
-      `DELETE FROM goal_history
-        WHERE user_id = $1 AND effective_from = $2`,
+      `UPDATE goal_history SET effective_to = effective_from
+        WHERE user_id = $1 AND effective_from = $2 AND effective_to IS NULL`,
       [userId, today],
       connection
     );
     await execute(
       `INSERT INTO goal_history (
         id, user_id, goal_type, calories, protein_grams, carbohydrate_grams, fat_grams,
-        estimated_deficit_calories, estimated_weekly_change_kg, is_manual, effective_from
+        estimated_deficit_calories, estimated_weekly_change_kg, is_manual, effective_from, estimated_surplus_calories
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7,
-        $8, $9, $10, $11
+        $8, $9, $10, $11, $12
       )`,
       [
         historyId,
@@ -260,7 +283,8 @@ export async function updateGoal(userId: string, input: GoalInput) {
         values.estimatedDeficitCalories,
         values.estimatedWeeklyChangeKg,
         !input.useRecommendation,
-        today
+        today,
+        values.estimatedSurplusCalories
       ],
       connection
     );
@@ -309,6 +333,7 @@ export async function updateGoal(userId: string, input: GoalInput) {
       ],
       connection
     );
+    await recalculateDayWithConnection(userId,today,connection);
   });
 
   return {
@@ -329,10 +354,12 @@ export async function addWeight(userId: string, input: WeightInput) {
       connection
     );
     await execute(
-      "UPDATE user_profiles SET current_weight_kg = $1 WHERE user_id = $2",
-      [input.weightKg, userId],
+      "UPDATE user_profiles SET current_weight_kg = $1, weight_updated_at = $3 WHERE user_id = $2 AND (weight_updated_at IS NULL OR weight_updated_at <= $3)",
+      [input.weightKg, userId, new Date(input.recordedAt)],
       connection
     );
+    const zone = await userTimezone(userId,connection);
+    await recalculateDayWithConnection(userId,DateTime.now().setZone(zone).toISODate()!,connection);
   });
   return { id, weightKg: input.weightKg, recordedAt: input.recordedAt };
 }
@@ -363,6 +390,7 @@ export function goalVisibleName(goal: GoalType): string {
   return {
     definition: "Definición",
     maintain_weight: "Mantener peso",
-    gradual_loss: "Bajar gradualmente"
+    gradual_loss: "Bajar gradualmente",
+    muscle_gain: "Volumen muscular"
   }[goal];
 }

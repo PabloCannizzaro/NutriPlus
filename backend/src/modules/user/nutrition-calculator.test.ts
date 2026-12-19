@@ -36,3 +36,18 @@ describe("calculateNutrition", () => {
   });
 });
 
+
+it("volumen conservador y macros coherentes sin duplicar actividad semanal",()=>{
+  const result=calculateNutrition({...base,goalType:"muscle_gain",activityCalories:200});
+  expect(result.activityCredit).toBe(100);
+  expect(result.estimatedSurplusCalories).toBe(Math.round(result.maintenanceCalories*.05));
+  expect(result.estimatedWeeklyChangeKg).toBeGreaterThan(0);
+  expect(result.calories).toBe((result.proteinGrams+result.carbohydrateGrams)*4+result.fatGrams*9);
+  expect(calculateNutrition({...base,goalType:"muscle_gain",activityCalories:200,daysPerWeek:7})).toEqual(result);
+  expect(calculateNutrition({...base,goalType:"muscle_gain",activityCalories:5000}).activityCredit)
+    .toBe(Math.round((result.maintenanceCalories-100)*.1));
+});
+it("requiere revisión ante datos fuera del rango",()=>{
+  for(const patch of [{birthDate:"2015-02-01"},{surplusPercent:10},{weightKg:0},{professionalReview:true}])
+    expect(()=>calculateNutrition({...base,goalType:"muscle_gain",...patch})).toThrow();
+});

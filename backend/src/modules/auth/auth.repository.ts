@@ -105,7 +105,6 @@ export async function createUser(input: RegisterInput, passwordHash: string): Pr
       connection
     );
     await execute("INSERT INTO biometric_preferences (user_id) VALUES ($1)", [userId], connection);
-    await execute("INSERT INTO streaks (user_id) VALUES ($1)", [userId], connection);
   });
 
   return {

@@ -3,14 +3,14 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { DateTime } from "luxon";
 import { env } from "../../config/env.js";
 import { execute, inTransaction, rows } from "../../db/pool.js";
-import { getNutritionAi, type NutritionContext } from "../../integrations/ai/nutrition-ai.js";
+import { getNutritionAi } from "../../integrations/ai/nutrition-ai.js";
 import { AppError, notFound } from "../../shared/app-error.js";
 import type { MealItemInput, MealType, NutritionTotals } from "../../shared/types.js";
 import { removeTemporaryImage, saveTemporaryImage } from "../../storage/images.js";
 import { dateForInstant, recalculateDayWithConnection, userTimezone } from "../reports/daily.service.js";
-import { getProfileRow } from "../user/user.service.js";
 import type {
   analyzeMealSchema,
+  createMealSchema,
   confirmDraftSchema,
   mealListQuerySchema,
   updateDraftSchema,
@@ -115,6 +115,7 @@ function mapDraft(row: DraftRow, itemRows: DraftItemRow[]) {
 
 function mapMeal(row: MealRow, itemRows?: MealItemRow[]) {
   return {
+    imageId: row.image_id ?? null,
     id: row.id,
     mealName: row.meal_name,
     mealType: row.meal_type,
@@ -156,20 +157,6 @@ export function totalsOf(items: Array<Pick<MealItemInput, keyof NutritionTotals>
   );
 }
 
-export async function nutritionContext(userId: string): Promise<NutritionContext> {
-  const row = await getProfileRow(userId);
-  return {
-    userId,
-    goal: row.goal_type,
-    heightCm: row.height_cm,
-    weightKg: row.current_weight_kg,
-    activityLevel: row.activity_level,
-    primaryExercise: row.primary_exercise,
-    strengthTraining: Boolean(row.strength_training),
-    daysPerWeek: row.days_per_week
-  };
-}
-
 type AnalyzeInput = z.infer<typeof analyzeMealSchema>;
 
 export async function analyzeMeal(
@@ -182,8 +169,7 @@ export async function analyzeMeal(
     const analysis = await getNutritionAi().analyzeMeal(
       image,
       temporary.mimeType,
-      input.contextText,
-      await nutritionContext(userId)
+      input.contextText
     );
     const draftId = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + env.IMAGE_RETENTION_MINUTES * 60_000);
@@ -321,9 +307,12 @@ type ConfirmInput = z.infer<typeof confirmDraftSchema>;
 
 export async function confirmDraft(userId: string, draftId: string, input: ConfirmInput) {
   let imagePath: string | null = null;
-  const mealId = crypto.randomUUID();
+  let mealId = crypto.randomUUID();
   const consumedAt = new Date(input.consumedAt);
   await inTransaction(async (connection) => {
+    await rows("SELECT id FROM users WHERE id=$1 FOR UPDATE",[userId],connection);
+    const [saved] = await rows("SELECT id FROM meals WHERE user_id=$1 AND source_draft_id=$2",[userId,draftId],connection);
+    if (saved) { mealId = saved.id; return; }
     const { draft, items } = await draftRows(userId, draftId, connection, true);
     if (!items.length) throw new AppError(422, "EMPTY_DRAFT", "El borrador no tiene alimentos");
     imagePath = draft.image_path;
@@ -380,6 +369,19 @@ export async function confirmDraft(userId: string, draftId: string, input: Confi
         connection
       );
     }
+    await execute("UPDATE meals SET source_draft_id=$1 WHERE id=$2",[draftId,mealId],connection);
+    // A previous upload may have completed after Android lost the response.
+    // Only promote the exact receipt confirmed by the user. Remaining draft
+    // images follow the existing cascade and cleanup queue.
+    if (input.imageId) {
+      const linked = await rows(
+        "UPDATE meal_images SET meal_id=$1,draft_id=NULL,updated_at=now() WHERE draft_id=$2 AND user_id=$3 AND id=$4 AND status='ready' RETURNING id",
+        [mealId, draftId, userId, input.imageId], connection
+      );
+      if (!linked.length) {
+        throw new AppError(409, "PHOTO_PENDING", "Volvé a intentar la subida de la foto.");
+      }
+    }
     await execute("DELETE FROM meal_drafts WHERE id = $1", [draftId], connection);
     const timezone = await userTimezone(userId, connection);
     await recalculateDayWithConnection(
@@ -394,7 +396,7 @@ export async function confirmDraft(userId: string, draftId: string, input: Confi
 
 export async function getMeal(userId: string, mealId: string) {
   const result = await rows<MealRow>(
-    "SELECT * FROM meals WHERE id = $1 AND user_id = $2 LIMIT 1",
+    "SELECT m.*, i.id AS image_id FROM meals m LEFT JOIN meal_images i ON i.meal_id=m.id AND i.user_id=m.user_id AND i.status='ready' WHERE m.id=$1 AND m.user_id=$2 LIMIT 1",
     [mealId, userId]
   );
   if (!result[0]) throw notFound("Comida no encontrada");
@@ -423,9 +425,9 @@ export async function listMeals(userId: string, query: MealListQuery) {
   params.push(query.offset);
   const offsetPlaceholder = `$${params.length}`;
   const result = await rows<MealRow>(
-    `SELECT * FROM meals
+    `SELECT meals.*, (SELECT i.id FROM meal_images i WHERE i.user_id=meals.user_id AND i.meal_id=meals.id AND i.status='ready') AS image_id FROM meals
       WHERE ${conditions.join(" AND ")}
-      ORDER BY consumed_at DESC
+      ORDER BY consumed_at DESC, id DESC
       LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}`,
     params
   );
@@ -433,6 +435,82 @@ export async function listMeals(userId: string, query: MealListQuery) {
 }
 
 type MealUpdate = z.infer<typeof updateMealSchema>;
+
+async function insertMealItems(connection: PoolClient, mealId: string, input: MealUpdate) {
+  for (const [index, item] of input.items.entries()) {
+    await execute(
+      `INSERT INTO meal_items (
+        id, meal_id, name, grams, calories, protein_grams,
+        carbohydrate_grams, fat_grams, cooking_method, sort_order
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9, $10
+      )`,
+      [
+        crypto.randomUUID(),
+        mealId,
+        item.name,
+        item.grams,
+        item.calories,
+        item.proteinGrams,
+        item.carbohydrateGrams,
+        item.fatGrams,
+        item.cookingMethod,
+        index
+      ],
+      connection
+    );
+  }
+}
+
+export async function createMeal(userId: string, input: z.infer<typeof createMealSchema>) {
+  const mealId = input.requestId ?? crypto.randomUUID();
+  const consumedAt = new Date(input.consumedAt);
+  const totals = totalsOf(input.items);
+  const created = await inTransaction(async (connection) => {
+    const inserted = await execute(
+      `INSERT INTO meals (
+        id, user_id, meal_name, meal_type, consumed_at, total_calories,
+        total_protein_grams, total_carbohydrate_grams, total_fat_grams
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9
+      ) ON CONFLICT (id) DO NOTHING`,
+      [
+        mealId,
+        userId,
+        input.mealName,
+        input.mealType,
+        consumedAt,
+        totals.calories,
+        totals.proteinGrams,
+        totals.carbohydrateGrams,
+        totals.fatGrams
+      ],
+      connection
+    );
+    if (!inserted.rowCount) return false;
+    await insertMealItems(connection, mealId, input);
+    const timezone = await userTimezone(userId, connection);
+    await recalculateDayWithConnection(userId, dateForInstant(consumedAt, timezone), connection);
+    return true;
+  });
+  // Always read through the owner-filtered method, including when a response was lost.
+  const meal = await getMeal(userId, mealId);
+  if (!created) {
+    const same = meal.mealName === input.mealName && meal.mealType === input.mealType &&
+      meal.consumedAt === consumedAt.toISOString() && meal.items?.length === input.items.length &&
+      meal.items.every((saved, index) => {
+        const item = input.items[index]!;
+        const numbers = ["grams","calories","proteinGrams","carbohydrateGrams","fatGrams"] as const;
+        return saved.name === item.name && saved.cookingMethod === item.cookingMethod &&
+          numbers.every(key => Math.abs(saved[key] - item[key]) <= 0.00500001);
+      });
+    if (!same) throw new AppError(409,"MEAL_ALREADY_SAVED",
+      "La comida ya se guardó con otros datos. Abrila desde el diario para editarla.");
+  }
+  return meal;
+}
 
 export async function updateMeal(userId: string, mealId: string, input: MealUpdate) {
   await inTransaction(async (connection) => {
@@ -464,30 +542,7 @@ export async function updateMeal(userId: string, mealId: string, input: MealUpda
       connection
     );
     await execute("DELETE FROM meal_items WHERE meal_id = $1", [mealId], connection);
-    for (const [index, item] of input.items.entries()) {
-      await execute(
-        `INSERT INTO meal_items (
-          id, meal_id, name, grams, calories, protein_grams,
-          carbohydrate_grams, fat_grams, cooking_method, sort_order
-        ) VALUES (
-          $1, $2, $3, $4, $5, $6,
-          $7, $8, $9, $10
-        )`,
-        [
-          crypto.randomUUID(),
-          mealId,
-          item.name,
-          item.grams,
-          item.calories,
-          item.proteinGrams,
-          item.carbohydrateGrams,
-          item.fatGrams,
-          item.cookingMethod,
-          index
-        ],
-        connection
-      );
-    }
+    await insertMealItems(connection, mealId, input);
     const timezone = await userTimezone(userId, connection);
     const oldDate = dateForInstant(current[0].consumed_at, timezone);
     const newDate = dateForInstant(newConsumedAt, timezone);
@@ -536,6 +591,6 @@ export async function cleanupExpiredDrafts(): Promise<number> {
 }
 
 export function localDateRange(date: string, timezone: string): { start: Date; end: Date } {
-  const start = DateTime.fromISO(date, { zone: timezone }).startOf("day").toUTC();
+  const start = DateTime.fromISO(date, { zone: timezone }).startOf("day");
   return { start: start.toJSDate(), end: start.plus({ days: 1 }).toJSDate() };
 }

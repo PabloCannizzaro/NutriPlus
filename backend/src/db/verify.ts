@@ -3,6 +3,7 @@ import { closePool, rows } from "./pool.js";
 const expectedMigrations = [
   "202607300001_initial_schema.sql",
   "202607300002_compliance_rules.sql",
+  "202612180001_personalization.sql",
   "seed:supabase/seed.sql"
 ];
 

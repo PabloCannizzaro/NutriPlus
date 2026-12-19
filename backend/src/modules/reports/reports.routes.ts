@@ -22,7 +22,7 @@ reportsRouter.get("/monthly", async (request, response) => {
 });
 
 export const streakRouter = Router();
-streakRouter.get("/", async (request, response) => {
-  response.json(await service.streakReport(userIdFrom(request)));
+streakRouter.get("/", (_request, response) => {
+  // Retirar junto con los campos heredados cuando se actualicen los clientes antiguos.
+  response.json({ current: 0, best: 0, completedDaysInMonth: 0, compliancePercentage: 0, calendar: [] });
 });
-
