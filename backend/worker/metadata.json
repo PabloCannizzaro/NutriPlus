@@ -1,0 +1,23 @@
+{
+  "main_module": "index.mjs",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "keep_bindings": [
+    "secret_text",
+    "plain_text"
+  ],
+  "bindings": [
+    {
+      "type": "durable_object_namespace",
+      "name": "NUTRI_LIMITS",
+      "class_name": "Quota"
+    },
+    {
+      "type": "hyperdrive",
+      "name": "NUTRI_DB",
+      "id": "c031a83dfd4e46f0bb767a83c598a8d9"
+    }
+  ]
+}
